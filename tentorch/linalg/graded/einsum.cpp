@@ -372,17 +372,27 @@ namespace sym
       std::vector<int64_t> below;
       for (size_t at = 0; at < output.labels.size(); ++at)
         (output.above.at(at) ? above : below).push_back(position_of(labels, output.labels.at(at)));
+      std::vector<Tensor> out;
       if (std::getenv("TENTORCH_DEBUG_EINSUM"))
       {
-        std::fprintf(stderr, "EINSUM labels:");
-        for (const std::string &label : labels) std::fprintf(stderr, " %s", label.c_str());
-        std::fprintf(stderr, " | above:");
-        for (int64_t at : above) std::fprintf(stderr, " %lld", static_cast<long long>(at));
-        std::fprintf(stderr, " | below:");
-        for (int64_t at : below) std::fprintf(stderr, " %lld", static_cast<long long>(at));
-        std::fprintf(stderr, "\n");
+        std::string spec;
+        for (size_t at = 0; at < inputs.size(); ++at)
+          if (at) spec += ",";
+        for (const Tensor &state : states)
+        {
+          std::string reading;
+          for (const auto &label : labels) reading += label + " ";
+          std::fprintf(stderr, "PRODUCED %s up: ", reading.c_str());
+          const int64_t height = static_cast<int64_t>(state.codomain().size());
+          for (int64_t leg = 0; leg < height; ++leg)
+            std::fprintf(stderr, "%s ", labels.at(static_cast<size_t>(leg)).c_str());
+          std::fprintf(stderr, "| down:");
+          for (int64_t leg = state.nlegs() - 1; leg >= height; --leg)
+            std::fprintf(stderr, " %s", labels.at(static_cast<size_t>(leg)).c_str());
+          std::fprintf(stderr, "\n");
+          break;
+        }
       }
-      std::vector<Tensor> out;
       for (Tensor &state : states) out.push_back(state.align(above, below));
       return out;
     }

@@ -1,3 +1,4 @@
+import os
 from typing import Literal, Optional
 
 import torch
@@ -62,7 +63,7 @@ class DMRG:
           domain `(ket bond,)`.
         '''
         tensor = self.state.tensors[at]
-        return einsum('EIa,Feq,aPb,IqPj->FJb', left, tensor.conj(), tensor,
+        return einsum('EIa,Feq,APb,IPqj->BJf', left, tensor.conj(), tensor,
                       self.operator.tensors[at])
 
     def _advance_right(self, right: Tensor, at: int) -> Tensor:
@@ -77,7 +78,7 @@ class DMRG:
           `(ket bond,)`, so that it meets the bra and the ket of the next site on their own sides.
         '''
         tensor = self.state.tensors[at]
-        return einsum('Gfq,aPb,IqPk,Gkb->FIa', tensor.conj(), tensor,
+        return einsum('Gfq,APb,IPqk,BKg->AIf', tensor.conj(), tensor,
                       self.operator.tensors[at], right)
 
     def cache_environments(self) -> None:
@@ -110,12 +111,20 @@ class DMRG:
         site, following = self.operator.tensors[at], self.operator.tensors[at + 1]
         # The two halves of the effective Hamiltonian do not depend on the vector, so they are taken
         # once per window instead of once per Krylov step.
+        if os.environ.get('TENTORCH_DEBUG_LAYOUT'):
+            def show(name, t):
+                print(name, 'cod', [len(l.sectors) for l in t.codomain],
+                      'dom', [len(l.sectors) for l in t.domain])
+            show('left', self.left[at]); show('site', site); show('following', following)
+            show('right', self.right[at + 2]); show('two', two)
         head = einsum('EIa,IPqj->EPaqj', self.left[at], site)
-        tail = einsum('JRsk,Fkb->JRSFb', following, self.right[at + 2])
+        tail = einsum('JRsk,FKb->JRFsb', following, self.right[at + 2])
+        if os.environ.get('TENTORCH_DEBUG_LAYOUT'):
+            show('head', head); show('tail', tail)
 
         def action(vector: Tensor) -> Tensor:
             '''The Hamiltonian of the window applied to a two site tensor.'''
-            return einsum('EPaqj,JRSFb,AQbs->EPfr', head, tail, vector)
+            return einsum('EPaqj,JRFsb,AQbs->EPfr', head, tail, vector)
 
         energy, vector = lanczos(action, two, self.n_iter)
         # the singular values go into the factor the sweep carries, so that the site left behind is
