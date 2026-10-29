@@ -55,15 +55,19 @@ namespace sym
   };
 
   /**
-   * @brief The regrouping of exchanging the codomain legs `p` and `p + 1` of one block.
+   * @brief The regrouping of braiding the codomain legs `p` and `p + 1` of one block, or of undoing
+   * that braid.
    * @details The trees that agree outside the pair recouple by F and R, and the width the two legs
-   * carry is read at the exchanged position on the other side.
+   * carry is read at the braided position on the other side.  The inverse braid is the adjoint of the
+   * braid, so its coefficients are the conjugates of the braid's; the two of them compose to the
+   * identity and not to R squared.
    * @param cat The category.
    * @param codomain The codomain legs before the exchange.
    * @param domain The domain legs, which the step leaves alone.
    * @param key The block the step acts on.
    * @param qtotal The total charge of the tensor.
    * @param p The position of the pair in the codomain.
+   * @param exponent `1` for the braid and `-1` for its inverse, which is the braid undone.
    * @param layouts Where the layouts of the sides are read from.
    */
   Regrouping exchange_regrouping(const std::shared_ptr<const FusionCategory> &cat,
@@ -72,6 +76,7 @@ namespace sym
                                  const BlockKey &key,
                                  const Sector &qtotal,
                                  int64_t p,
+                                 int64_t exponent,
                                  const LayoutSource &layouts);
 
   /**

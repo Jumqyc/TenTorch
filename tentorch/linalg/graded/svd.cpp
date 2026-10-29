@@ -38,8 +38,17 @@ namespace sym
 
   } // namespace
 
+  // The caller names the legs of the far side in the order the boundary runs, and the domain holds
+  // them in the reverse order.
+  static std::vector<int64_t> reversed(std::vector<int64_t> legs)
+  {
+    std::reverse(legs.begin(), legs.end());
+    return legs;
+  }
+
   static Split split_over(const Tensor &tensor,
                           std::optional<std::vector<int64_t>> left,
+                          std::optional<std::vector<int64_t>> right,
                           std::optional<int64_t> max_bond = std::nullopt,
                           double tol = 0.0,
                           int64_t absorb = 0)
@@ -50,7 +59,7 @@ namespace sym
       throw std::invalid_argument("a bond needs at least one multiplet, got " +
                                   std::to_string(*max_bond));
 
-    const Tensor arranged = left ? tensor.place(*left) : tensor;
+    const Tensor arranged = left ? (right ? tensor.recut(*left, reversed(*right)) : tensor.recut(*left)) : tensor;
     const std::shared_ptr<const FusionCategory> cat = arranged.cat();
     std::vector<Factor> factors;
     for (const auto &[key, matrix] : arranged.blocks())
@@ -176,11 +185,11 @@ namespace sym
     return out;
   }
 
-  at::Tensor svdvals(const Tensor &tensor) { return split_over(tensor, std::nullopt).values; }
+  at::Tensor svdvals(const Tensor &tensor) { return split_over(tensor, std::nullopt, std::nullopt).values; }
 
   at::Tensor svdvals(const Tensor &tensor, const std::vector<int64_t> &left)
   {
-    return split_over(tensor, left).values;
+    return split_over(tensor, left, std::nullopt).values;
   }
 
   namespace
@@ -230,9 +239,11 @@ namespace sym
 
   } // namespace
 
-  static Decomposition qr_over(const Tensor &tensor, std::optional<std::vector<int64_t>> left)
+  static Decomposition qr_over(const Tensor &tensor,
+                               std::optional<std::vector<int64_t>> left,
+                               std::optional<std::vector<int64_t>> right)
   {
-    const Tensor arranged = left ? tensor.place(*left) : tensor;
+    const Tensor arranged = left ? (right ? tensor.recut(*left, reversed(*right)) : tensor.recut(*left)) : tensor;
     std::vector<Piece> pieces;
     for (const auto &[key, matrix] : arranged.blocks())
     {
@@ -243,9 +254,11 @@ namespace sym
     return split_blocks(arranged, pieces);
   }
 
-  static Decomposition rq_over(const Tensor &tensor, std::optional<std::vector<int64_t>> left)
+  static Decomposition rq_over(const Tensor &tensor,
+                               std::optional<std::vector<int64_t>> left,
+                               std::optional<std::vector<int64_t>> right)
   {
-    const Tensor arranged = left ? tensor.place(*left) : tensor;
+    const Tensor arranged = left ? (right ? tensor.recut(*left, reversed(*right)) : tensor.recut(*left)) : tensor;
     std::vector<Piece> pieces;
     for (const auto &[key, matrix] : arranged.blocks())
     {
@@ -258,7 +271,7 @@ namespace sym
 
   Split svd(const Tensor &tensor, std::optional<int64_t> max_bond, double tol, int64_t absorb)
   {
-    return split_over(tensor, std::nullopt, max_bond, tol, absorb);
+    return split_over(tensor, std::nullopt, std::nullopt, max_bond, tol, absorb);
   }
 
   Split svd(const Tensor &tensor,
@@ -267,21 +280,45 @@ namespace sym
             double tol,
             int64_t absorb)
   {
-    return split_over(tensor, left, max_bond, tol, absorb);
+    return split_over(tensor, left, std::nullopt, max_bond, tol, absorb);
   }
 
-  Decomposition qr(const Tensor &tensor) { return qr_over(tensor, std::nullopt); }
+  Decomposition qr(const Tensor &tensor) { return qr_over(tensor, std::nullopt, std::nullopt); }
 
   Decomposition qr(const Tensor &tensor, const std::vector<int64_t> &left)
   {
-    return qr_over(tensor, left);
+    return qr_over(tensor, left, std::nullopt);
   }
 
-  Decomposition rq(const Tensor &tensor) { return rq_over(tensor, std::nullopt); }
+  Decomposition rq(const Tensor &tensor) { return rq_over(tensor, std::nullopt, std::nullopt); }
 
   Decomposition rq(const Tensor &tensor, const std::vector<int64_t> &left)
   {
-    return rq_over(tensor, left);
+    return rq_over(tensor, left, std::nullopt);
+  }
+
+  Split svd(const Tensor &tensor,
+            const std::vector<int64_t> &left,
+            const std::vector<int64_t> &right,
+            std::optional<int64_t> max_bond,
+            double tol,
+            int64_t absorb)
+  {
+    return split_over(tensor, left, right, max_bond, tol, absorb);
+  }
+
+  Decomposition qr(const Tensor &tensor,
+                   const std::vector<int64_t> &left,
+                   const std::vector<int64_t> &right)
+  {
+    return qr_over(tensor, left, right);
+  }
+
+  Decomposition rq(const Tensor &tensor,
+                   const std::vector<int64_t> &left,
+                   const std::vector<int64_t> &right)
+  {
+    return rq_over(tensor, left, right);
   }
 
 } // namespace sym

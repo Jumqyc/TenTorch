@@ -1,6 +1,8 @@
 #include "einsum.h"
 
 #include <algorithm>
+#include <cstdio>
+#include <cstdlib>
 #include <cctype>
 #include <cstdint>
 #include <iterator>
@@ -77,7 +79,7 @@ namespace sym
       std::vector<std::string> labels;
       for (const int64_t leg : above) labels.push_back(side.labels.at(static_cast<size_t>(leg)));
       for (const int64_t leg : below) labels.push_back(side.labels.at(static_cast<size_t>(leg)));
-      return {tensor.place(above, below), std::move(labels)};
+      return {tensor.align(above, below), std::move(labels)};
     }
 
     // Where a tree sits in the layout of its own root; the layouts list the trees in a fixed order.
@@ -370,8 +372,18 @@ namespace sym
       std::vector<int64_t> below;
       for (size_t at = 0; at < output.labels.size(); ++at)
         (output.above.at(at) ? above : below).push_back(position_of(labels, output.labels.at(at)));
+      if (std::getenv("TENTORCH_DEBUG_EINSUM"))
+      {
+        std::fprintf(stderr, "EINSUM labels:");
+        for (const std::string &label : labels) std::fprintf(stderr, " %s", label.c_str());
+        std::fprintf(stderr, " | above:");
+        for (int64_t at : above) std::fprintf(stderr, " %lld", static_cast<long long>(at));
+        std::fprintf(stderr, " | below:");
+        for (int64_t at : below) std::fprintf(stderr, " %lld", static_cast<long long>(at));
+        std::fprintf(stderr, "\n");
+      }
       std::vector<Tensor> out;
-      for (Tensor &state : states) out.push_back(state.place(above, below));
+      for (Tensor &state : states) out.push_back(state.align(above, below));
       return out;
     }
 
@@ -426,7 +438,7 @@ namespace sym
           below.push_back(below_leg);
           std::vector<Tensor> traced;
           for (const Tensor &alternative : alternatives)
-            for (auto &answer : partial_trace(alternative.place(above, below)))
+            for (auto &answer : partial_trace(alternative.align(above, below)))
               traced.push_back(std::move(answer.second));
           alternatives = std::move(traced);
           labels.erase(labels.begin() + second);

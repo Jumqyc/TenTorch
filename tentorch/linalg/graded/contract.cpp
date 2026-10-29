@@ -1,3 +1,4 @@
+#include <algorithm>
 #include "contract.h"
 
 #include <map>
@@ -86,8 +87,12 @@ namespace sym
       // summed legs are brought to the last legs of the domain of the first tensor and the first legs
       // of the codomain of the second, in the order the pairs come in.  A tensor that already sits
       // that way is not rewritten.
-      return {left.place(without(left.nlegs(), left_legs), left_legs),
-              right.place(right_legs, without(right.nlegs(), right_legs))};
+      // The summed legs go first on the second tensor and the legs left open follow in the reverse
+      // of their own order, which is where the boundary of the product holds them.
+      std::vector<int64_t> open = without(right.nlegs(), right_legs);
+      std::reverse(open.begin(), open.end());
+      return {left.align(without(left.nlegs(), left_legs), left_legs),
+              right.align(right_legs, open)};
     }
 
   } // namespace

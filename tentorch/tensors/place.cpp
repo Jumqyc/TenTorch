@@ -29,6 +29,8 @@ namespace sym
 
       Kind kind = Kind::exchange;
       int64_t position = 0;
+      // Which power of the braiding an exchange applies: 1 for the braid, -1 for the braid undone.
+      int64_t exponent = 1;
       std::vector<Leg> codomain;
       std::vector<Leg> domain;
       const std::vector<int64_t> *sides = nullptr;
@@ -43,17 +45,28 @@ namespace sym
       std::vector<Rebase> steps;
       std::vector<Leg> codomain;
       std::vector<Leg> domain;
+      // The leg numbers each slot of the two sides holds, so a move can name the leg it wants in the
+      // place the leg stands now.
+      std::vector<int64_t> codomain_labels;
+      std::vector<int64_t> domain_labels;
 
       Chain(std::vector<Leg> codomain, std::vector<Leg> domain)
           : codomain(std::move(codomain)), domain(std::move(domain))
       {
+        codomain_labels.resize(this->codomain.size());
+        std::iota(codomain_labels.begin(), codomain_labels.end(), 0);
+        domain_labels.resize(this->domain.size());
+        std::iota(domain_labels.begin(), domain_labels.end(), static_cast<int64_t>(this->codomain.size()));
       }
 
-      // Two adjacent codomain legs trade places.
-      void exchange(int64_t position)
+      // Two adjacent codomain legs trade places, which braids them: `exponent` is 1 for the braid and
+      // -1 for the braid that undoes it.
+      void exchange(int64_t position, int64_t exponent = 1)
       {
         std::swap(codomain.at(static_cast<size_t>(position)), codomain.at(static_cast<size_t>(position + 1)));
-        add(Rebase::Kind::exchange, position);
+        std::swap(codomain_labels.at(static_cast<size_t>(position)),
+                  codomain_labels.at(static_cast<size_t>(position + 1)));
+        add(Rebase::Kind::exchange, position, exponent);
       }
 
       // The last leg of one side is bent onto the end of the other side.
@@ -62,43 +75,49 @@ namespace sym
         if (from_codomain)
         {
           domain.push_back(codomain.back());
+          domain_labels.push_back(codomain_labels.back());
           codomain.pop_back();
+          codomain_labels.pop_back();
         }
         else
         {
           codomain.push_back(domain.back());
+          codomain_labels.push_back(domain_labels.back());
           domain.pop_back();
+          domain_labels.pop_back();
         }
         add(from_codomain ? Rebase::Kind::to_domain : Rebase::Kind::to_codomain, 0);
       }
 
-      // The exchanges a bubble sort takes to reach `order`, which leaves the codomain legs in that
-      // order.  A number in `order` is a position in the codomain as it stands now, not a leg
-      // number: the two agree only while no leg has been lifted off the domain, so a caller that
-      // has already folded legs up has to map its leg numbers through the layout it built.
-      void sort(const std::vector<int64_t> &order)
+      // The exchanges a bubble sort takes to leave the codomain holding the legs `wanted` names, in
+      // that order.  A leg carried to the right crosses over the ones it passes and a leg carried to
+      // the left crosses under them, so the sort that undoes this one is the exact inverse word.
+      void sort(const std::vector<int64_t> &wanted)
       {
-        std::vector<int64_t> which(codomain.size());
-        std::iota(which.begin(), which.end(), 0);
-        for (int64_t at = 0; at < static_cast<int64_t>(order.size()); ++at)
+        for (int64_t at = 0; at < static_cast<int64_t>(wanted.size()); ++at)
         {
           int64_t from = at;
-          while (which.at(static_cast<size_t>(from)) != order.at(static_cast<size_t>(at))) ++from;
+          while (codomain_labels.at(static_cast<size_t>(from)) != wanted.at(static_cast<size_t>(at))) ++from;
           while (from > at)
           {
-            exchange(from - 1);
-            std::swap(which.at(static_cast<size_t>(from - 1)), which.at(static_cast<size_t>(from)));
+            exchange(from - 1, -1);
             --from;
+          }
+          while (from < at)
+          {
+            exchange(from, 1);
+            ++from;
           }
         }
       }
 
     private:
-      void add(Rebase::Kind kind, int64_t position)
+      void add(Rebase::Kind kind, int64_t position, int64_t exponent = 1)
       {
         Rebase step;
         step.kind = kind;
         step.position = position;
+        step.exponent = exponent;
         step.codomain = codomain;
         step.domain = domain;
         step.sides = TensorCaches::instance().intern(codomain, domain);
@@ -112,12 +131,14 @@ namespace sym
                               const BlockKey &key, const Sector &qtotal, TensorCaches &scratch)
     {
       const bool exchange = step.kind == Rebase::Kind::exchange;
+      // An exchange is named by its position and the direction of its braid, which are two plans.
       const PlanQuery query{category, step.sides, key, qtotal, exchange ? 0 : 1,
-                            exchange ? step.position : (step.kind == Rebase::Kind::to_domain ? 1 : 0)};
+                            exchange ? 2 * step.position + (step.exponent < 0 ? 1 : 0)
+                                     : (step.kind == Rebase::Kind::to_domain ? 1 : 0)};
       if (const Regrouping *held = scratch.find(query)) return *held;
       return scratch.keep(query, exchange
                                      ? exchange_regrouping(category, codomain, domain, key, qtotal,
-                                                           step.position, scratch)
+                                                           step.position, step.exponent, scratch)
                                      : bend_regrouping(category, codomain, domain, key, qtotal,
                                                        step.kind == Rebase::Kind::to_domain, scratch));
     }
@@ -180,70 +201,114 @@ namespace sym
     }
   } // namespace
 
-  Tensor Tensor::place(const std::vector<int64_t> &above) const
+  Tensor Tensor::recut(const std::vector<int64_t> &above) const
   {
+    const int64_t height = static_cast<int64_t>(codomain_.size());
     const int64_t total = nlegs();
-    // The legs not named above go below, in the order they already have; a number that is out of
-    // range or repeated is caught by the check below, which every layout goes through.
+    // A leg that stays on the domain keeps its place in the domain; a codomain leg that has to move
+    // down goes to the end of the domain in the reverse of the codomain order, which is where the
+    // boundary holds it.  A number that is out of range or repeated is caught by the check the two
+    // list form runs.
     std::vector<bool> named(static_cast<size_t>(total), false);
     for (const int64_t leg : above)
       if (0 <= leg && leg < total) named.at(static_cast<size_t>(leg)) = true;
     std::vector<int64_t> below;
-    if (static_cast<int64_t>(above.size()) < total)
-      below.reserve(static_cast<size_t>(total - static_cast<int64_t>(above.size())));
-    for (int64_t leg = 0; leg < total; ++leg)
+    below.reserve(static_cast<size_t>(total - static_cast<int64_t>(above.size())));
+    for (int64_t leg = height; leg < total; ++leg)
       if (!named.at(static_cast<size_t>(leg))) below.push_back(leg);
-    return place(above, below);
+    for (int64_t leg = height - 1; leg >= 0; --leg)
+      if (!named.at(static_cast<size_t>(leg))) below.push_back(leg);
+    return recut(above, below);
   }
 
-  Tensor Tensor::place(const std::vector<int64_t> &above, const std::vector<int64_t> &below) const
+  namespace
+  {
+    // A layout names every leg once: a number that is out of range or repeated, or a leg that is
+    // named on neither side, leaves the result without a meaning.
+    void check_layout(const int64_t total,
+                      const std::vector<int64_t> &above,
+                      const std::vector<int64_t> &below)
+    {
+      std::vector<bool> named(static_cast<size_t>(total), false);
+      for (const std::vector<int64_t> *side : {&above, &below})
+        for (const int64_t leg : *side)
+        {
+          if (leg < 0 || leg >= total)
+            throw std::invalid_argument("the leg " + std::to_string(leg) + " does not exist, the tensor has " +
+                                        std::to_string(total) + " legs");
+          if (named.at(static_cast<size_t>(leg)))
+            throw std::invalid_argument("the leg " + std::to_string(leg) + " is named twice");
+          named.at(static_cast<size_t>(leg)) = true;
+        }
+      if (static_cast<int64_t>(above.size() + below.size()) != total)
+      {
+        int64_t left_out = 0;
+        while (named.at(static_cast<size_t>(left_out))) ++left_out;
+        throw std::invalid_argument("the leg " + std::to_string(left_out) + " is named on neither side");
+      }
+    }
+
+    // The boundary holds the legs in a cycle: the codomain in its order, then the domain reversed.
+    std::vector<int64_t> boundary_of(const int64_t height, const int64_t total)
+    {
+      std::vector<int64_t> boundary(static_cast<size_t>(total));
+      std::iota(boundary.begin(), boundary.end(), 0);
+      std::reverse(boundary.begin() + height, boundary.end());
+      return boundary;
+    }
+
+  } // namespace
+
+  Tensor Tensor::recut(const std::vector<int64_t> &above, const std::vector<int64_t> &below) const
+  {
+    const int64_t height = static_cast<int64_t>(codomain_.size());
+    const int64_t total = height + static_cast<int64_t>(domain_.size());
+    check_layout(total, above, below);
+    std::vector<int64_t> wanted = above;
+    wanted.insert(wanted.end(), below.rbegin(), below.rend());
+    if (wanted != boundary_of(height, total))
+      throw std::invalid_argument(
+          "re-cutting the tree cannot carry a leg past another: the legs named do not stand in the "
+          "order the boundary holds them in, and reaching that order means two strands pass each "
+          "other, which is a braid and not a change of cut");
+    // Taking legs off an end and putting them back on the other end turns the cut and nothing else:
+    // no two strands pass each other, so this layout is free.
+    Chain chain(codomain_, domain_);
+    const int64_t turns = static_cast<int64_t>(above.size()) - height;
+    for (int64_t at = 0; at < std::abs(turns); ++at) chain.fold(turns < 0);
+    return carried(*this, chain.steps);
+  }
+
+  Tensor Tensor::align(const std::vector<int64_t> &above, const std::vector<int64_t> &below) const
   {
     const int64_t height = static_cast<int64_t>(codomain_.size());
     const int64_t depth = static_cast<int64_t>(domain_.size());
     const int64_t total = height + depth;
-    // A layout names every leg once: a number that is out of range or repeated, or a leg that is
-    // named on neither side, leaves the result without a meaning.
-    std::vector<bool> named(static_cast<size_t>(total), false);
-    for (const std::vector<int64_t> *side : {&above, &below})
-      for (const int64_t leg : *side)
-      {
-        if (leg < 0 || leg >= total)
-          throw std::invalid_argument("the leg " + std::to_string(leg) + " does not exist, the tensor has " +
-                                      std::to_string(total) + " legs");
-        if (named.at(static_cast<size_t>(leg)))
-          throw std::invalid_argument("the leg " + std::to_string(leg) + " is named twice");
-        named.at(static_cast<size_t>(leg)) = true;
-      }
-    if (static_cast<int64_t>(above.size() + below.size()) != total)
-    {
-      int64_t left_out = 0;
-      while (named.at(static_cast<size_t>(left_out))) ++left_out;
-      throw std::invalid_argument("the leg " + std::to_string(left_out) + " is named on neither side");
-    }
+    check_layout(total, above, below);
+    std::vector<int64_t> wanted = above;
+    wanted.insert(wanted.end(), below.rbegin(), below.rend());
+    if (wanted == boundary_of(height, total)) return recut(above, below);
+    // Lifting every domain leg puts the whole boundary in the codomain, the only side whose legs can
+    // be exchanged; a leg that has to reach another order crosses the legs in between, and every
+    // crossing is a braid.  The last folds then put the legs named below back on the domain, last
+    // named first.
     Chain chain(codomain_, domain_);
-    // The front of the domain can be left alone when nothing has to come down and the legs named
-    // below start with the legs that are already there: then only the back of the domain is lifted,
-    // and every leg in front of it is neither lifted nor folded back.
-    bool descends = false;
-    for (size_t at = 0; !descends && at < below.size(); ++at) descends = below.at(at) < height;
-    int64_t kept = 0;
-    while (!descends && kept < depth && kept < static_cast<int64_t>(below.size()) &&
-           below.at(static_cast<size_t>(kept)) == height + kept)
-      ++kept;
-    // Every leg behind the ones that stay is bent onto the codomain, the only side that can be
-    // ordered, one fold each; a leg taken off its end goes back last named first, so the folds below
-    // land the domain in the named order.
-    for (int64_t at = kept; at < depth; ++at) chain.fold(false);
-    const auto position_of = [height, depth](const int64_t leg) {
-      return leg < height ? leg : height + (depth - 1 - (leg - height));
-    };
-    std::vector<int64_t> order;
-    order.reserve(static_cast<size_t>(total - kept));
-    for (const int64_t leg : above) order.push_back(position_of(leg));
-    for (auto leg = below.rbegin(); leg != below.rend() - kept; ++leg) order.push_back(position_of(*leg));
-    chain.sort(order);
-    for (int64_t at = kept; at < static_cast<int64_t>(below.size()); ++at) chain.fold(true);
+    for (int64_t at = 0; at < depth; ++at) chain.fold(false);
+    chain.sort(wanted);
+    for (int64_t at = 0; at < static_cast<int64_t>(below.size()); ++at) chain.fold(true);
     return carried(*this, chain.steps);
   }
 
+  Tensor Tensor::braid(const int64_t position, const int64_t exponent) const
+  {
+    if (position < 0 || position + 1 >= static_cast<int64_t>(codomain_.size()))
+      throw std::invalid_argument("the position " + std::to_string(position) +
+                                  " does not name two adjacent legs of a codomain of " +
+                                  std::to_string(codomain_.size()) + " legs");
+    if (exponent != 1 && exponent != -1)
+      throw std::invalid_argument("the exponent " + std::to_string(exponent) + " is neither 1 nor -1");
+    Chain chain(codomain_, domain_);
+    chain.exchange(position, exponent);
+    return carried(*this, chain.steps);
+  }
 } // namespace sym

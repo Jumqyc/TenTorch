@@ -242,15 +242,21 @@ class Tensor:
         ...
 
     @overload
-    def place(self, above: Sequence[int]) -> Tensor:
+    def recut(self, above: Sequence[int]) -> Tensor:
         '''The same tensor with the named legs on the codomain, in that order; the other legs keep
-        their relative order on the domain.'''
+        the order the folds leave them in on the domain.'''
         ...
 
     @overload
-    def place(self, above: Sequence[int], below: Sequence[int]) -> Tensor:
+    def recut(self, above: Sequence[int], below: Sequence[int]) -> Tensor:
         '''The same tensor with the legs the two lists name on the codomain and the domain; the two
-        lists together name every leg once, and the value and total charge do not change.'''
+        lists together name every leg once, the value and total charge do not change, and the two
+        lists hold the legs in the cyclic order the tensor already has them in.'''
+        ...
+
+    def braid(self, position: int, exponent: int) -> Tensor:
+        '''The same tensor with the codomain legs ``position`` and ``position + 1`` braided;
+        ``exponent`` is 1 for the braid and -1 for the braid that undoes it.'''
         ...
 
     def to_tuple(self) -> tuple[list[Leg], list[Leg], Sector, dict[BlockKey, torch.Tensor]]:
@@ -341,9 +347,19 @@ def svd(tensor: Tensor, max_bond: Optional[int] = ..., tol: float = ...,
 @overload
 def svd(tensor: Tensor, left: Sequence[int], max_bond: Optional[int] = ..., tol: float = ...,
         absorb: int = ...) -> tuple[Tensor, torch.Tensor, Tensor]: ...
-def svd(tensor: Tensor, left: Optional[Sequence[int]] = ..., max_bond: Optional[int] = ...,
+@overload
+def svd(tensor: Tensor, left: Sequence[int], right: Sequence[int],
+        max_bond: Optional[int] = ..., tol: float = ..., absorb: int = ...,
+       ) -> tuple[Tensor, torch.Tensor, Tensor]: ...
+def svd(tensor: Tensor, left: Optional[Sequence[int]] = ...,
+        right: Optional[Sequence[int]] = ..., max_bond: Optional[int] = ...,
         tol: float = ..., absorb: int = ...) -> tuple[Tensor, torch.Tensor, Tensor]:
-    '''Singular value decomposition over two groups of legs.'''
+    '''Singular value decomposition over two groups of legs.
+
+    `left` holds the legs that become the rows and `right` the legs of the far side, both in the
+    order the boundary runs; naming both names the cut. Without `left` the tensor is split where its
+    own reading already cuts it, and `right` alone is not accepted.
+    '''
     ...
 
 @overload
@@ -358,16 +374,24 @@ def svdvals(tensor: Tensor, left: Optional[Sequence[int]] = ...) -> torch.Tensor
 def qr(tensor: Tensor) -> tuple[Tensor, Tensor]: ...
 @overload
 def qr(tensor: Tensor, left: Sequence[int]) -> tuple[Tensor, Tensor]: ...
-def qr(tensor: Tensor, left: Optional[Sequence[int]] = ...) -> tuple[Tensor, Tensor]:
-    '''QR decomposition over two groups of legs.'''
+@overload
+def qr(tensor: Tensor, left: Sequence[int], right: Sequence[int]) -> tuple[Tensor, Tensor]: ...
+def qr(tensor: Tensor, left: Optional[Sequence[int]] = ...,
+        right: Optional[Sequence[int]] = ...) -> tuple[Tensor, Tensor]:
+    '''QR decomposition over two groups of legs, `left` the rows and `right` the far side in the
+    order the boundary runs; naming both names the cut.'''
     ...
 
 @overload
 def rq(tensor: Tensor) -> tuple[Tensor, Tensor]: ...
 @overload
 def rq(tensor: Tensor, left: Sequence[int]) -> tuple[Tensor, Tensor]: ...
-def rq(tensor: Tensor, left: Optional[Sequence[int]] = ...) -> tuple[Tensor, Tensor]:
-    '''RQ decomposition over two groups of legs.'''
+@overload
+def rq(tensor: Tensor, left: Sequence[int], right: Sequence[int]) -> tuple[Tensor, Tensor]: ...
+def rq(tensor: Tensor, left: Optional[Sequence[int]] = ...,
+        right: Optional[Sequence[int]] = ...) -> tuple[Tensor, Tensor]:
+    '''RQ decomposition over two groups of legs, `left` the rows and `right` the far side in the
+    order the boundary runs; naming both names the cut.'''
     ...
 
 def clear_caches() -> None:

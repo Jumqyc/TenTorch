@@ -109,31 +109,63 @@ namespace sym
      * over the codomain legs followed by the domain legs, as `legs()` numbers them.
      * @param below The legs to read as domain, in the order they are to appear.  The two lists name
      * every leg exactly once.
-     * @return The same entries read with that layout.
-     * @throws std::invalid_argument When a number is out of range, is named twice, or is left out.
-     * @details A leg stores the space it indexes and not the side it sits on, so a leg that crosses
-     * keeps both its value and the total charge: only the basis of the trees holding it changes.
-     * The codomain is the side whose legs can be ordered, so every leg is bent onto the codomain,
-     * the order there is reached by exchanging neighbours, and the legs that end on the domain are
-     * taken off its end last named first, which is what lands them in the order they were named in.
-     * A layout whose sides already hold the right legs costs those exchanges alone.
+     * @return The entries in the basis of that layout.
+     * @throws std::invalid_argument When a number is out of range, is named twice, is left out, or
+     * the two lists do not hold the legs in the cyclic order the tensor already has them in.
+     * @details A leg stores the space it indexes and not the side it sits on, so a leg that changes
+     * side keeps its space and the tensor keeps its total charge.  The boundary holds the legs in a
+     * cycle, the codomain in its order followed by the domain reversed, and a change of cut is a
+     * turn of that cycle: a leg comes off one end and goes onto the other, which is one $F$
+     * recoupling at the root of the trees it touches and leaves the entries in the basis they are
+     * written in.  A reading that would have to move a leg past another is refused, because two
+     * strands passing each other is a braid (`braid`) and not a change of cut.
      *
-     * A bend is one $F$ recoupling at the root of the two trees it touches and an exchange is
-     * $F^{d}_{y c b} \, R^{f}_{bc} \, (F^{d}_{y b c})^{\dagger}$ on the pair, where $y$ is the charge
-     * of the legs before the pair and $d$ the charge of those through it; either is applied to every
-     * tree the step leaves free, so the whole chain costs one pass per step but a single output
-     * tensor, whose buffers are reused from one step to the next.
+     * Every fold is applied to every tree it leaves free, so the whole chain costs one pass per step
+     * but a single output tensor, whose buffers are reused from one step to the next.
      */
-    Tensor place(const std::vector<int64_t> &above, const std::vector<int64_t> &below) const;
+    Tensor recut(const std::vector<int64_t> &above, const std::vector<int64_t> &below) const;
+
+    /**
+     * @brief The same tensor read with `above` on the codomain and `below` on the domain, turning
+     * legs that have to pass each other.
+     * @param above The legs to read as codomain, in the order they are to appear.
+     * @param below The legs to read as domain, in the order they are to appear.
+     * @return The entries in the basis of that layout.
+     * @throws std::invalid_argument When a number is out of range, is named twice, or is left out.
+     * @details A contraction needs the legs it sums at the end of both sides, and the layout that
+     * puts them there is not always a re-cut: a leg that has to reach an order the boundary does not
+     * hold it in crosses the legs in between, and every crossing is a braid.  The chain lifts every
+     * domain leg, exchanges neighbours until the order is reached, and folds the legs of `below`
+     * back down last named first.  The layout is reached for a cost the caller does not get to
+     * choose, which is why this is not part of the surface a caller sees.
+     */
+    Tensor align(const std::vector<int64_t> &above, const std::vector<int64_t> &below) const;
+
+    /**
+     * @brief The same tensor with the codomain legs `position` and `position + 1` braided.
+     * @details The two legs cross, and the crossing multiplies the pair by the braiding
+     * $R^{f}_{bc}$ of their sectors: the trees that agree outside the pair recouple by
+     * $F^{d}_{y c b} \, R^{e}_{bc} \, (F^{d}_{y b c})^{\dagger}$, where $y$ is the charge of the
+     * legs before the pair and $d$ the charge of those through it.  The tensor is otherwise
+     * unchanged, so a braid is not a change of layout and never composes to the identity unless the
+     * braiding is its own inverse.
+     * @param position The position of the pair in the codomain.
+     * @param exponent `1` for the braid and `-1` for the braid that undoes it.
+     * @return The braided tensor, with the same legs and total charge.
+     * @throws std::invalid_argument When the position does not name two adjacent codomain legs, or
+     * the exponent is neither `1` nor `-1`.
+     */
+    Tensor braid(int64_t position, int64_t exponent) const;
 
     /**
      * @brief The same tensor with `above` on the codomain and every other leg on the domain.
      * @param above The legs to read as codomain, in the order they are to appear.
      * @return The same entries read with that layout, the legs `above` leaves out on the domain in
-     * their original relative order.
-     * @throws std::invalid_argument When a number is out of range or is named twice.
+     * the order the folds leave them in.
+     * @throws std::invalid_argument When a number is out of range, is named twice, or the reading
+     * needs two strands to pass each other.
      */
-    Tensor place(const std::vector<int64_t> &above) const;
+    Tensor recut(const std::vector<int64_t> &above) const;
 
     /**
      * @brief The conjugate of the tensor, read as the bra.

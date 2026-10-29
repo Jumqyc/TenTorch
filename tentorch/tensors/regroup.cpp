@@ -28,6 +28,7 @@ namespace sym
                                  const BlockKey &key,
                                  const Sector &qtotal,
                                  int64_t p,
+                                 int64_t exponent,
                                  const LayoutSource &layouts)
   {
     const int64_t count = static_cast<int64_t>(codomain.size());
@@ -119,7 +120,10 @@ namespace sym
       }
       const std::vector<FIndex> from = cat->f_columns(y, b, c, d);
       const std::vector<FIndex> to = cat->f_columns(y, c, b, d);
-      const at::Tensor braid = cat->R_symbol(b, c).to(at::kComplexDouble);
+      // The inverse braid is the adjoint, which for a unitary symbol is the conjugate entry by entry.
+      // The conjugate is resolved here: a lazy conjugate view is not read back by every caller.
+      const at::Tensor turn = cat->R_symbol(b, c).to(at::kComplexDouble);
+      const at::Tensor braid = exponent < 0 ? at::resolve_conj(at::conj(turn)) : turn;
       // Where the braiding is read: a row is a tree of the right bracketing and a column one of the
       // left, addressed by the outcome and the copy, so a bracketing the braiding does not see has
       // no entry.

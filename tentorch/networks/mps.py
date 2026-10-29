@@ -123,14 +123,18 @@ class MPS:
         factor, rest = qr(self.tensors[at], [0, 1])
         self.tensors[at] = factor
         joined = contract(rest, self.tensors[at + 1], domain_legs(rest), [0])
-        self.tensors[at + 1] = joined.place([0, 1])
+        # the product leaves the bond ahead of the physical leg on its domain, and a site reads
+        # (bond, physical | bond)
+        self.tensors[at + 1] = joined.recut([0, 2])
         self.center = at + 1
 
     def _right_canonicalize(self, at: int) -> None:
         if at <= 0 or at >= self.L:
             raise IndexError(f'index {at} has no site to its left in a chain of {self.L} sites')
         factor, rest = rq(self.tensors[at], [0])
-        self.tensors[at] = rest.place([0, 1])
+        # the split leaves the bond ahead of the physical leg on its domain, and a site reads
+        # (bond, physical | bond)
+        self.tensors[at] = rest.recut([0, 2])
         self.tensors[at - 1] = contract(self.tensors[at - 1], factor,
                                         domain_legs(self.tensors[at - 1]), [0])
         self.center = at - 1

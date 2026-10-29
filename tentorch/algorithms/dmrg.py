@@ -115,14 +115,16 @@ class DMRG:
 
         def action(vector: Tensor) -> Tensor:
             '''The Hamiltonian of the window applied to a two site tensor.'''
-            return einsum('EPaqj,JRSFb,AQsb->EPrf', head, tail, vector)
+            return einsum('EPaqj,JRSFb,AQbs->EPfr', head, tail, vector)
 
         energy, vector = lanczos(action, two, self.n_iter)
         # the singular values go into the factor the sweep carries, so that the site left behind is
         # isometric and the two site tensor is the centre of the chain
         factor = 2 if direction == 'right' else 1
         left, values, right = svd(vector, self.max_bond_dim, self.svd_tol, factor)
-        self.state.tensors[at], self.state.tensors[at + 1] = left, right.place([0, 1])
+        # the split leaves the new bond ahead of the physical leg, and a site reads
+        # (bond, physical | bond)
+        self.state.tensors[at], self.state.tensors[at + 1] = left, right.recut([0, 2])
         self.center = at + 1 if direction == 'right' else at
         # the block entries carry the tree basis, not the state norm, so the centre is gauged back
         self.state.normalize()
@@ -174,7 +176,7 @@ class DMRG:
         at = min(self.center, self.L - 2)
         two = contract(self.state.tensors[at], self.state.tensors[at + 1],
                        domain_legs(self.state.tensors[at]), [0])
-        image = einsum('AIe,IPqj,JRsk,Dkf,EQSf->APrd', self.left[at], self.operator.tensors[at],
+        image = einsum('AIe,IPqj,JRsk,Dkf,EQfs->APdr', self.left[at], self.operator.tensors[at],
                        self.operator.tensors[at + 1], self.right[at + 2], two)
         return complex(inner(two, image) / inner(two, two))
 

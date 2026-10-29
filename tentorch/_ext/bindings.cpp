@@ -270,13 +270,14 @@ namespace sym
           .def("keys", &Tensor::keys)
           .def("conj", &Tensor::conj)
           .def("clone", &Tensor::clone)
-          .def("place",
-               py::overload_cast<const std::vector<int64_t> &>(&Tensor::place, py::const_),
+          .def("recut",
+               py::overload_cast<const std::vector<int64_t> &>(&Tensor::recut, py::const_),
                py::arg("above"))
-          .def("place",
+          .def("recut",
                py::overload_cast<const std::vector<int64_t> &, const std::vector<int64_t> &>(
-                 &Tensor::place, py::const_),
+                 &Tensor::recut, py::const_),
                py::arg("above"), py::arg("below"))
+          .def("braid", &Tensor::braid, py::arg("position"), py::arg("exponent"))
           .def("__iadd__", &Tensor::operator+=, py::is_operator())
           .def("__isub__", &Tensor::operator-=, py::is_operator())
           .def("__imul__",
@@ -380,6 +381,15 @@ namespace sym
             },
             py::arg("tensor"), py::arg("left"), py::arg("max_bond") = py::none(), py::arg("tol") = 0.0,
             py::arg("absorb") = 0);
+      m.def("svd",
+            [](const Tensor &tensor, const std::vector<int64_t> &left, const std::vector<int64_t> &right,
+               std::optional<int64_t> max_bond, double tol, int64_t absorb)
+            {
+              Split split = svd(tensor, left, right, max_bond, tol, absorb);
+              return py::make_tuple(split.first, split.values, split.second);
+            },
+            py::arg("tensor"), py::arg("left"), py::arg("right"), py::arg("max_bond") = py::none(),
+            py::arg("tol") = 0.0, py::arg("absorb") = 0);
       m.def("svdvals", py::overload_cast<const Tensor &>(&svdvals), py::arg("tensor"));
       m.def("svdvals", py::overload_cast<const Tensor &, const std::vector<int64_t> &>(&svdvals),
             py::arg("tensor"), py::arg("left"));
@@ -397,6 +407,13 @@ namespace sym
               return py::make_tuple(split.first, split.second);
             },
             py::arg("tensor"), py::arg("left"));
+      m.def("qr",
+            [](const Tensor &tensor, const std::vector<int64_t> &left, const std::vector<int64_t> &right)
+            {
+              Decomposition split = qr(tensor, left, right);
+              return py::make_tuple(split.first, split.second);
+            },
+            py::arg("tensor"), py::arg("left"), py::arg("right"));
       m.def("rq",
             [](const Tensor &tensor)
             {
@@ -411,6 +428,13 @@ namespace sym
               return py::make_tuple(split.first, split.second);
             },
             py::arg("tensor"), py::arg("left"));
+      m.def("rq",
+            [](const Tensor &tensor, const std::vector<int64_t> &left, const std::vector<int64_t> &right)
+            {
+              Decomposition split = rq(tensor, left, right);
+              return py::make_tuple(split.first, split.second);
+            },
+            py::arg("tensor"), py::arg("left"), py::arg("right"));
     }
 
     // Drop every table and cache the engine keeps: the vertex tables of the two groups first, then

@@ -66,6 +66,29 @@ namespace sym
             int64_t absorb = 0);
 
   /**
+   * @brief The same decomposition along the cut the two lists name.
+   * @param tensor The tensor to split.
+   * @param left The legs that go on the left, in the order they are to appear.
+   * @param right The legs of the far side in the order the boundary runs, the same order `left` is
+   * named in.  The two lists name every leg exactly once.
+   * @param max_bond The most multiplets the bond may carry, over all of its sectors.
+   * @param tol The singular values at or below it are dropped.
+   * @param absorb Where the values are multiplied in, as in `svd`.
+   * @return The factors of the named split.
+   * @throws std::invalid_argument When a leg number is out of range, is named twice, is left out, or
+   * the two lists do not hold the legs in the cyclic order the tensor has them in.
+   * @details The pair of lists is the cut of the tensor, which is not stored: naming both sides puts
+   * every leg on the side it is asked for, and a leg that keeps its side keeps the direction of its
+   * index.
+   */
+  Split svd(const Tensor &tensor,
+            const std::vector<int64_t> &left,
+            const std::vector<int64_t> &right,
+            std::optional<int64_t> max_bond = std::nullopt,
+            double tol = 0.0,
+            int64_t absorb = 0);
+
+  /**
    * @brief The singular values of `tensor`, with every codomain leg on the left and every domain leg
    * on the right, without truncation.
    * @param tensor The tensor to decompose.
@@ -111,6 +134,17 @@ namespace sym
   Decomposition qr(const Tensor &tensor, const std::vector<int64_t> &left);
 
   /**
+   * @brief The same decomposition along the cut the two lists name.
+   * @param tensor The tensor to split.
+   * @param left The legs that go on the left, in the order they are to appear.
+   * @param right The legs of the far side in the order the boundary runs, as in `svd`.
+   * @return The two factors of the named split.
+   */
+  Decomposition qr(const Tensor &tensor,
+                   const std::vector<int64_t> &left,
+                   const std::vector<int64_t> &right);
+
+  /**
    * @brief The mirror of `qr`: `first` over the codomain and a bond, `second` over the bond and the
    * domain with orthonormal rows.
    * @param tensor The tensor to split.
@@ -128,5 +162,16 @@ namespace sym
    * @return The two factors of the named split.
    */
   Decomposition rq(const Tensor &tensor, const std::vector<int64_t> &left);
+
+  /**
+   * @brief The same decomposition along the cut the two lists name.
+   * @param tensor The tensor to split.
+   * @param left The legs that go on the left, in the order they are to appear.
+   * @param right The legs of the far side in the order the boundary runs, as in `svd`.
+   * @return The two factors of the named split.
+   */
+  Decomposition rq(const Tensor &tensor,
+                   const std::vector<int64_t> &left,
+                   const std::vector<int64_t> &right);
 
 } // namespace sym
