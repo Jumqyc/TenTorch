@@ -76,6 +76,8 @@ fermion_parity = _extension.fermion_parity
 su2 = _extension.su2
 su3 = _extension.su3
 fibonacci = _extension.fibonacci
+IsingCategory = _extension.IsingCategory
+ising = _extension.ising
 
 # the legs, the trees and the tensors
 Leg = _extension.Leg
@@ -100,5 +102,7 @@ svd = _extension.svd
 svdvals = _extension.svdvals
 qr = _extension.qr
 rq = _extension.rq
+window_chain = _extension.window_chain
+WindowChain = _extension.WindowChain
 
 clear_caches = _extension.clear_caches

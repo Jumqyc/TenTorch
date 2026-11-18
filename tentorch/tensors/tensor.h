@@ -38,7 +38,15 @@ namespace sym
    *
    * A tensor is data.  It holds the category, the legs of the two sides, its total charge and its
    * blocks, and nothing else: the layout of a block is a function of the legs and the roots, so
-   * storing it would be a second copy of the same information.
+   * storing it would be a second copy of the same information.  In particular it does not record
+   * which legs were braided to bring the entries where they are: a braid that leaves every leg on
+   * its side changes no layout, and its effect is in the entries alone.
+   *
+   * A reading is the pair of ordered legs, the codomain first.  The boundary holds the same legs in
+   * a cycle, the codomain in its order and the domain after it reversed, so a reading is a place on
+   * that cycle to open it and a place to cut it.  Turning the cut alone is `recut`; moving the
+   * opening alone is `rotate`; every other reading moves one leg past another, and that is
+   * `permute`, which turns the legs that pass each other and multiplies their trees by $R$.
    */
   class Tensor
   {
@@ -104,66 +112,75 @@ namespace sym
     std::vector<BlockKey> keys() const;
 
     /**
-     * @brief The same tensor with `above` on the codomain and `below` on the domain.
+     * @brief The same tensor with `above` on the codomain and `below` on the domain, turning the cut
+     * only.
      * @param above The legs to read as codomain, in the order they are to appear; a leg is numbered
      * over the codomain legs followed by the domain legs, as `legs()` numbers them.
      * @param below The legs to read as domain, in the order they are to appear.  The two lists name
      * every leg exactly once.
-     * @return The entries in the basis of that layout.
+     * @return The entries in the basis of that reading.
      * @throws std::invalid_argument When a number is out of range, is named twice, is left out, or
-     * the two lists do not hold the legs in the cyclic order the tensor already has them in.
-     * @details A leg stores the space it indexes and not the side it sits on, so a leg that changes
-     * side keeps its space and the tensor keeps its total charge.  The boundary holds the legs in a
-     * cycle, the codomain in its order followed by the domain reversed, and a change of cut is a
-     * turn of that cycle: a leg comes off one end and goes onto the other, which is one $F$
-     * recoupling at the root of the trees it touches and leaves the entries in the basis they are
-     * written in.  A reading that would have to move a leg past another is refused, because two
-     * strands passing each other is a braid (`braid`) and not a change of cut.
-     *
-     * Every fold is applied to every tree it leaves free, so the whole chain costs one pass per step
-     * but a single output tensor, whose buffers are reused from one step to the next.
+     * the reading has to move one leg past another.
+     * @details A reading the boundary does not already hold in that order is reached by taking legs
+     * off one end of the cycle and putting them back on the other, one $F$ recoupling per turn, and
+     * the entries stay in the basis they are written in.  A leg stores the space it indexes and not
+     * the side it sits on, so a leg that changes side keeps its space and the total charge stays as
+     * it was.  Every fold is applied to every tree it leaves free, so the whole chain costs one pass
+     * per step and one output tensor, whose buffers are reused from one step to the next.
      */
     Tensor recut(const std::vector<int64_t> &above, const std::vector<int64_t> &below) const;
 
     /**
-     * @brief The same tensor read with `above` on the codomain and `below` on the domain, turning
-     * legs that have to pass each other.
+     * @brief The same tensor with `above` on the codomain and `below` on the domain, turning the legs
+     * that have to pass each other.
      * @param above The legs to read as codomain, in the order they are to appear.
      * @param below The legs to read as domain, in the order they are to appear.
-     * @return The entries in the basis of that layout.
+     * @return The entries in the basis of that reading.
      * @throws std::invalid_argument When a number is out of range, is named twice, or is left out.
-     * @details A contraction needs the legs it sums at the end of both sides, and the layout that
-     * puts them there is not always a re-cut: a leg that has to reach an order the boundary does not
-     * hold it in crosses the legs in between, and every crossing is a braid.  The chain lifts every
-     * domain leg, exchanges neighbours until the order is reached, and folds the legs of `below`
-     * back down last named first.  The layout is reached for a cost the caller does not get to
-     * choose, which is why this is not part of the surface a caller sees.
+     * @details A reading the cut can turn to is `recut`, and a reading that only moves the opening
+     * of the boundary is `rotate`; neither braids.  Any other reading is reached against one
+     * reference reading, the codomain holding every leg in ascending order: the crossings that took
+     * the reference here are undone first and the crossings that take the reference to the wanted
+     * reading are applied after, so a reading reached in two moves is the same tensor as the same
+     * reading reached in one, and no path a caller takes can change the answer.  Each crossing
+     * multiplies the trees it leaves free by $R$, and this is the only place the engine braids a
+     * tensor.
      */
-    Tensor align(const std::vector<int64_t> &above, const std::vector<int64_t> &below) const;
+    Tensor permute(const std::vector<int64_t> &above, const std::vector<int64_t> &below) const;
 
     /**
-     * @brief The same tensor with the codomain legs `position` and `position + 1` braided.
-     * @details The two legs cross, and the crossing multiplies the pair by the braiding
-     * $R^{f}_{bc}$ of their sectors: the trees that agree outside the pair recouple by
-     * $F^{d}_{y c b} \, R^{e}_{bc} \, (F^{d}_{y b c})^{\dagger}$, where $y$ is the charge of the
-     * legs before the pair and $d$ the charge of those through it.  The tensor is otherwise
-     * unchanged, so a braid is not a change of layout and never composes to the identity unless the
-     * braiding is its own inverse.
-     * @param position The position of the pair in the codomain.
-     * @param exponent `1` for the braid and `-1` for the braid that undoes it.
-     * @return The braided tensor, with the same legs and total charge.
-     * @throws std::invalid_argument When the position does not name two adjacent codomain legs, or
-     * the exponent is neither `1` nor `-1`.
+     * @brief The same tensor with `above` on the codomain and `below` on the domain, without a braid.
+     * @param above The legs to read as codomain, in the order they are to appear.
+     * @param below The legs to read as domain, in the order they are to appear.
+     * @return The entries in the basis of that reading.
+     * @throws std::invalid_argument When a number is out of range, is named twice, or is left out.
+     * @details This is the relocation a planar diagram allows: a leg that changes side is bent
+     * through its duality, and two legs that trade places on one side are re-expressed in the
+     * recoupled tree, one $F$ per exchange and no $R$.  It is not `permute`: a reading past another
+     * leg would cross two strands there, which is an exchange, and here nothing crosses.  A tensor
+     * read one way and then back is the tensor it started as, on every category, braided or not.
      */
-    Tensor braid(int64_t position, int64_t exponent) const;
+    Tensor transpose(const std::vector<int64_t> &above, const std::vector<int64_t> &below) const;
+
+    /**
+     * @brief The same tensor read from another leg of its boundary, the cut left where it is.
+     * @param steps How many places the reading moves its first leg along the boundary; a negative
+     * number reads the cycle the other way.
+     * @return The same entries in the basis of that reading.
+     * @details A boundary is a cycle, so the leg a reading starts from is a choice of where to open
+     * it and not a property of the tensor.  This opens the cycle `steps` places further and keeps
+     * the width of the cut, which is one reading among the others and is reached through `permute`.
+     */
+    Tensor rotate(int64_t steps) const;
 
     /**
      * @brief The same tensor with `above` on the codomain and every other leg on the domain.
      * @param above The legs to read as codomain, in the order they are to appear.
-     * @return The same entries read with that layout, the legs `above` leaves out on the domain in
-     * the order the folds leave them in.
-     * @throws std::invalid_argument When a number is out of range, is named twice, or the reading
-     * needs two strands to pass each other.
+     * @return The same entries read with that reading, the legs of the domain in the order the cuts
+     * leave them in: the legs the domain already held, then the legs `above` leaves out in the
+     * reverse of their own order.
+     * @throws std::invalid_argument When a number is out of range, is named twice, is left out, or
+     * the reading has to move one leg past another.
      */
     Tensor recut(const std::vector<int64_t> &above) const;
 

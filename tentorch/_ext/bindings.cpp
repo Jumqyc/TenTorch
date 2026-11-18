@@ -13,8 +13,10 @@
 #include "../linalg/graded/contract.h"
 #include "../linalg/graded/einsum.h"
 #include "../linalg/graded/svd.h"
+#include "../tensors/window.h"
 #include "../symmetry/cat/abelian/abelian.h"
 #include "../symmetry/cat/fibonacci/fibonacci.h"
+#include "../symmetry/cat/ising/ising.h"
 #include "../symmetry/cat/group.h"
 #include "../symmetry/cat/su2/su2.h"
 #include "../symmetry/cat/su3/su3.h"
@@ -277,7 +279,15 @@ namespace sym
                py::overload_cast<const std::vector<int64_t> &, const std::vector<int64_t> &>(
                  &Tensor::recut, py::const_),
                py::arg("above"), py::arg("below"))
-          .def("braid", &Tensor::braid, py::arg("position"), py::arg("exponent"))
+          .def("permute",
+               py::overload_cast<const std::vector<int64_t> &, const std::vector<int64_t> &>(
+                 &Tensor::permute, py::const_),
+               py::arg("above"), py::arg("below"))
+          .def("rotate", &Tensor::rotate, py::arg("steps"))
+          .def("transpose",
+               py::overload_cast<const std::vector<int64_t> &, const std::vector<int64_t> &>(
+                 &Tensor::transpose, py::const_),
+               py::arg("above"), py::arg("below"))
           .def("__iadd__", &Tensor::operator+=, py::is_operator())
           .def("__isub__", &Tensor::operator-=, py::is_operator())
           .def("__imul__",
@@ -391,6 +401,11 @@ namespace sym
             py::arg("tensor"), py::arg("left"), py::arg("right"), py::arg("max_bond") = py::none(),
             py::arg("tol") = 0.0, py::arg("absorb") = 0);
       m.def("svdvals", py::overload_cast<const Tensor &>(&svdvals), py::arg("tensor"));
+      py::class_<WindowChain>(m, "WindowChain")
+        .def_readonly("head", &WindowChain::head)
+        .def_readonly("middle", &WindowChain::middle)
+        .def_readonly("tail", &WindowChain::tail);
+      m.def("window_chain", &window_chain, py::arg("window"));
       m.def("svdvals", py::overload_cast<const Tensor &, const std::vector<int64_t> &>(&svdvals),
             py::arg("tensor"), py::arg("left"));
       m.def("qr",
@@ -450,6 +465,7 @@ namespace sym
       su2_symmetry()->clear_cache();
       su3_symmetry()->clear_cache();
       fibonacci_category()->clear_cache();
+      ising_category()->clear_cache();
     }
 
   } // namespace
@@ -484,6 +500,9 @@ PYBIND11_MODULE(TORCH_EXTENSION_NAME, m)
   py::class_<sym::FibonacciCategory, sym::FusionCategory, std::shared_ptr<sym::FibonacciCategory>>(
       m, "FibonacciCategory")
       .def(py::init<>());
+  py::class_<sym::IsingCategory, sym::FusionCategory, std::shared_ptr<sym::IsingCategory>>(
+      m, "IsingCategory")
+      .def(py::init<>());
 
   m.attr("no_symmetry") = py::cast(sym::no_symmetry());
   m.attr("u1") = py::cast(sym::u1_symmetry());
@@ -492,4 +511,5 @@ PYBIND11_MODULE(TORCH_EXTENSION_NAME, m)
   m.attr("su2") = py::cast(sym::su2_symmetry());
   m.attr("su3") = py::cast(sym::su3_symmetry());
   m.attr("fibonacci") = py::cast(sym::fibonacci_category());
+  m.attr("ising") = py::cast(sym::ising_category());
 }

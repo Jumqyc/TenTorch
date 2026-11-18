@@ -28,7 +28,8 @@ class DMRG:
         self.max_bond_dim = max_bond_dim
         self.svd_tol = svd_tol
         self.n_iter = n_iter
-        self.operator = heisenberg(model.cat, model.length, model.coupling)
+        self.operator = (model.operator if model.operator is not None
+                         else heisenberg(model.cat, model.length, model.coupling))
         physical = model.physical if model.physical is not None else self.operator.physical
         self.state = MPS.random(model.cat, physical, model.length, model.sector, seed = seed)
         self.left: dict[int, Tensor] = {}
@@ -108,14 +109,11 @@ class DMRG:
         # them already lands on the split the singular value decomposition makes below
         two = contract(first, second, domain_legs(first), [0])
         site, following = self.operator.tensors[at], self.operator.tensors[at + 1]
-        # The two halves of the effective Hamiltonian do not depend on the vector, so they are taken
-        # once per window instead of once per Krylov step.
-        head = einsum('EIa,IPqj->EPaqj', self.left[at], site)
-        tail = einsum('JRsk,Fkb->JRSFb', following, self.right[at + 2])
 
         def action(vector: Tensor) -> Tensor:
             '''The Hamiltonian of the window applied to a two site tensor.'''
-            return einsum('EPaqj,JRSFb,AQbs->EPfr', head, tail, vector)
+            return einsum('EIa,IPqj,jRsk,Fkb,AQbs->EPfr', self.left[at], site, following,
+                          self.right[at + 2], vector)
 
         energy, vector = lanczos(action, two, self.n_iter)
         # the singular values go into the factor the sweep carries, so that the site left behind is
@@ -151,7 +149,7 @@ class DMRG:
 
         # the last window leaves the singular values on the right factor, which the left pass takes
         # back as the isometric site at the end of the chain
-        self.state._right_canonicalize(self.L - 1)
+        self.state.move_center(self.L - 2)
         self.right[self.L - 1] = self._advance_right(self.right[self.L], self.L - 1)
 
         for at in range(self.L - 3, -1, -1):

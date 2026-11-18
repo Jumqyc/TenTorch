@@ -126,6 +126,10 @@ class Leg:
     sectors: list[Sector]
     multiplicities: list[int]
 
+    def __eq__(self, other: object) -> bool: ...
+    def __ne__(self, other: object) -> bool: ...
+    def __hash__(self) -> int: ...
+
     @staticmethod
     def trivial(multiplets: int, cat: FusionCategory) -> Leg:
         '''A leg of one sector, the trivial one, with `multiplets` multiplets.'''
@@ -181,6 +185,10 @@ class FusionTree:
         '''The sectors from the first leg to the coupled charge, vertex by vertex.'''
         ...
 
+    def __eq__(self, other: object) -> bool: ...
+    def __ne__(self, other: object) -> bool: ...
+    def __hash__(self) -> int: ...
+
 class BlockKey:
     '''The two roots and the copy that name one block of a tensor.'''
 
@@ -189,6 +197,11 @@ class BlockKey:
     copy: int
 
     def __init__(self, codomain: Sector, domain: Sector, copy: int) -> None: ...
+
+    def __eq__(self, other: object) -> bool: ...
+    def __ne__(self, other: object) -> bool: ...
+    def __lt__(self, other: BlockKey) -> bool: ...
+    def __hash__(self) -> int: ...
 
 class Tensor:
     '''A tensor in the tree basis: one dense matrix per block.'''
@@ -254,9 +267,20 @@ class Tensor:
         lists hold the legs in the cyclic order the tensor already has them in.'''
         ...
 
-    def braid(self, position: int, exponent: int) -> Tensor:
-        '''The same tensor with the codomain legs ``position`` and ``position + 1`` braided;
-        ``exponent`` is 1 for the braid and -1 for the braid that undoes it.'''
+    def permute(self, above: Sequence[int], below: Sequence[int]) -> Tensor:
+        '''The same tensor with the legs the two lists name on the codomain and the domain, in those
+        orders; a leg that moves past another is braided, at one crossing each.'''
+        ...
+
+    def rotate(self, steps: int) -> Tensor:
+        '''The same tensor with the boundary opened `steps` places further on, the cut width
+        unchanged; turning the opening costs one recoupling per place and braids nothing.'''
+        ...
+
+    def transpose(self, above: Sequence[int], below: Sequence[int]) -> Tensor:
+        '''The same tensor with the legs the two lists name on the codomain and the domain, in those
+        orders; a leg that changes side is bent through its duality and two legs that trade places
+        are recoupled, with no braid, so reading a tensor one way and back returns it.'''
         ...
 
     def to_tuple(self) -> tuple[list[Leg], list[Leg], Sector, dict[BlockKey, torch.Tensor]]:

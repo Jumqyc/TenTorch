@@ -123,7 +123,10 @@ namespace sym
       // The inverse braid is the adjoint, which for a unitary symbol is the conjugate entry by entry.
       // The conjugate is resolved here: a lazy conjugate view is not read back by every caller.
       const at::Tensor turn = cat->R_symbol(b, c).to(at::kComplexDouble);
-      const at::Tensor braid = exponent < 0 ? at::resolve_conj(at::conj(turn)) : turn;
+      // Exponent zero swaps the two trees without braiding them, which is what re-anchoring the
+      // cycle needs; the other two read the braiding and its inverse.
+      const at::Tensor braid = exponent == 0 ? at::eye(turn.size(0), turn.options())
+                                             : exponent < 0 ? at::resolve_conj(at::conj(turn)) : turn;
       // Where the braiding is read: a row is a tree of the right bracketing and a column one of the
       // left, addressed by the outcome and the copy, so a bracketing the braiding does not see has
       // no entry.
@@ -274,7 +277,9 @@ namespace sym
     const Leg moved_leg = giving.back();
     const std::vector<Leg> kept_giving(giving.begin(), giving.end() - 1);
     std::vector<Leg> kept_taking = taking;
-    kept_taking.push_back(moved_leg);
+    // A leg that lands on the other side of the cut meets the dual space: the trees of that side close
+    // on the dual of the charge the leg carried, and the leg itself is the conjugate one.
+    kept_taking.push_back(moved_leg.conj());
     const std::vector<Leg> out_codomain = from_codomain ? kept_giving : kept_taking;
     const std::vector<Leg> out_domain = from_codomain ? kept_taking : kept_giving;
     const SideLayout &moved_side = layouts.side(*cat, from_codomain ? codomain : domain,

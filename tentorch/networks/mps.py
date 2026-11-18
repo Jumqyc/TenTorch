@@ -188,15 +188,10 @@ class MPS:
         '''
         left = _identity(self.cat, self.tensors[0].codomain[0], operator.tensors[0].codomain[0])
         for at, tensor in enumerate(self.tensors):
-            left = einsum('AIe,APb,Feq,IPqj->BJf', 
-                          left, 
-                          tensor, 
-                          tensor.conj(),
+            left = einsum('AIe,APb,Feq,IPqj->BJf', left, tensor, tensor.conj(),
                           operator.tensors[at])
         return inner(
-            _identity(self.cat, 
-                      self.tensors[-1].domain[0], 
-                      operator.tensors[-1].domain[1]), left)
+            _identity(self.cat, self.tensors[-1].domain[0], operator.tensors[-1].domain[1]), left)
 
     def __len__(self) -> int:
         '''The number of sites.'''

@@ -1,0 +1,393 @@
+Known problems in this directory, each with the evidence that found it.
+
+1. Settled: `legs()` is a method on `Tensor`, `codomain`/`domain` are properties.
+   `site.legs()` returns four legs and `len(site.codomain)` works, so the earlier report of a list
+   came from using `tensor.legs` without the call.  Keep it this way and document it in the class
+   comment of `tensor.h`.
+
+2. Settled: a leg that crosses the cut is the conjugate leg.
+   `Chain::fold` (`tentorch/tensors/place.cpp`) now pushes `leg.conj()` onto the side a leg lands on,
+   and `bend_regrouping` builds its taking side with `moved_leg.conj()`.  A leg carries the space it
+   indexes and not the side it sits on, so the side it lands on closes on the dual of what it left:
+   the trees of that side and the legs agree again, and a leg bent twice is itself.  Measured with
+   `/tmp/fold_repro2.py`: bonds `(0,)`, `(2,)`, `(-2,)` all give `(1+0j)`, and `tests/test_fold.py`
+   passes with no `xfail` left.  The paragraphs below are the evidence that led here.
+   `regroup.cpp:390-392` drops a block silently when the target tree is not found.
+   `bend_regrouping` builds the wanted tree, looks it up in `layout.row_of`/`column_of`, and on
+   a miss does `continue`, which leaves `plan.shifts` empty and makes `carried` write an
+   all-zero block. `/tmp/repro_fold.py` shows it: a tensor whose domain bond carries `(2,)`
+   becomes `0j` after any `permute`, while the same tensor with a trivial bond survives. The
+   wanted tree `[(0,),(2,),(-2,)]` and the stored tree `[(0,),(-2,),(2,)]` differ only by the
+   order of the last two legs.
+   Instrumented run (a `TENTORCH_DEBUG_REGROUP` guard was added, used, and removed again) shows the
+   single miss of a whole `permute([1],[0,2])`:
+
+     regroup miss from_codomain=0
+       kept     | root 0, inner 0 copies 0
+       extended |0,|2,|2,| root 0, inner 1 copies 2
+       row      |0,|-2,|2,| root 0, inner 1 copies 2
+       column   | root 0, inner 0 copies 0
+
+   The extended tree `[(0,),(2,),(2,)]` cannot fuse to the trivial root at all, so the F index that
+   produced it names no legal target; the only legal target `[(0,),(-2,),(2,)]` is never reached.
+   The mapping from an F column to the target tree is what needs checking, not only the lookup.
+   Trying `push_back(charge)` instead of `push_back(dual(charge))` changes nothing (the same miss
+   stays) and was reverted.
+   Proposed fix: derive the target tree from the recoupling's own sector data and match it against
+   the stored trees of the output side, instead of assembling a tree from the source tree.
+
+   Tried and rejected: routing `permute` through the rotation (`reading` returns `rotate(cut)` whenever
+   the wanted legs already stand together on the boundary, which is $F$ alone and never touches an
+   impossible reading).  36 of 54 tests fail with it, so the reference reading is not
+   rotation-equivalent: `permute` is meant to braid even where a rotation would reach the same legs.
+   The fix has to sit in `bend_regrouping`'s reading of the $F$ index, not in the route `permute`
+   takes.
+
+   Third attempt: the tree now comes straight out of `fusion_trees` (so its `inner` and `copies` are
+   the engine's own) and the roots follow from that tree.  It still fails, which pins the real
+   culprit: the plan's block keys must be the ones `Chain`'s fold steps produce, not keys recomputed
+   from the $F$ index.  A tensor with the single block `(2,) x (2,)` raises
+   `IndexError: the tensor has no block at (-2,) x (2,) of copy 0` on `permute([1], [0, 2])`, so
+   `carried` looked for a step key nothing holds.  `Chain::fold` already knows the root each fold
+   lands on; `bend_regrouping` should take its `to` keys from the chain and use the $F$ data only to
+   redistribute the copies inside a block.
+
+   Measured target, from the same instrumented run: for the legs `[bond(0), physical(2), moved(2)]`
+   the only stored tree is `[(0,),(-2,),(2,)]`, so the physical enters the output tree dualised while
+   the moved leg keeps its own charge -- the opposite of what `push_back(dual(charge))` builds.
+   `fusion_trees` is exposed to Python, and it states the convention outright:
+
+     fusion_trees(u1, [bond(0), physical(2,0,-2), moved(2)], (0,))
+       -> [([(0,), (-2,), (2,)], [(-2,)], (0, 0))]
+     fusion_trees(u1, [bond(0), physical(2,0,-2)], (0,)) -> [([(0,), (0,)], [])]
+
+   i.e. a leg keeps the charge of its own block and the root is the total fusion, so a root of `(0,)`
+   forces the leg next to the bent one to `(-2,)`; `inner` is *derived* from the sectors (here
+   `[(-2,)]`), and the hand-built `inner` in `bend_regrouping` (`gains_root`) is what makes the lookup
+   miss even when the sectors happen to be right.  Two attempts followed from this and both failed:
+   dualising every sector of the source tree makes this direction find its tree but the other
+   direction then picks a root the tensor has no block for (`IndexError: the tensor has no block at
+   (-2,) x (2,) of copy 0`, 25 of 54 tests fail), and picking the tree out of `fusion_trees` by its
+   last sector gives the same `IndexError` (30 of 54 fail).  So the sectors, the derived `inner` and
+   the shift's codomain/domain roots have to be turned together, not one at a time.
+
+3. Settled with 2: the trees and the legs of the landing side both carry the dual charge.
+   Changing either one alone gives a zero block (`push_back(charge)`) or
+   `IndexError: the tensor has no block at (-2,) x (-2,) of copy 0` (`kept_taking` conjugated).
+
+4. `place.cpp:264` `recut` folds one way only.
+   `re-cutting the tree cannot carry a leg past another: ... which is a braid and not a change
+   of cut` also fires for the opposite direction, where the cut is expanded (a codomain leg
+   goes back to the domain). Expanding the cut is still just moving the cut and costs $F$
+   alone, so it should be allowed.
+
+5. `contract` demands `Leg.__eq__` where `einsum` pairs labels.
+   Contracting an MPO's `out` leg with a conjugated state's physical leg fails with `the two do
+   not name one space` — the two legs are dual to each other, not equal. `einsum` handles this
+   internally. Decide whether `contract` dualizes or documents the requirement.
+
+6. `einsum` labels: one label may appear in at most two operands, and case is not a name.
+   `einsum('...k...k...')` reports `the label 'k' names more than two legs`, and `K`/`k` are the
+   same label (case only says which side of the output a leg sits on). Both are reasonable, but
+   the messages do not say so.
+
+7. `Tensor` has no `norm`/`to_matrix` helper.
+   Probes end up writing `to_tuple()` and summing `blocks`, and `blocks` is
+   `dict[BlockKey, torch.Tensor]`. A single accessor at the Python level would remove that.
+
+   The fix that follows from that: ask `block_keys(cat, out_codomain, out_domain, qtotal)` which block
+   keys the output tensor will have, build each output layout at those roots only, and read the $F$
+   data as a map between the trees those layouts hold.  Then no shift can name a block nothing holds,
+   because the keys come from the same function the output tensor is built with.
+
+   Corollary for the golden chain: its operator moves charge between the physical leg and the bond
+   (`WAIT -> PENDING` has `out != in`), so a bond of trivial charge cannot carry it: with every bond
+   trivial, `entered` pairs each codomain root with the same domain root and the operator comes out
+   diagonal in the physical charge.  The charged bond is not avoidable, so neither is the bend.
+
+   The keys-driven version was written and measured too: the target keys come from
+   `block_keys(cat, out_codomain, out_domain, qtotal)`, the gained tree is looked up in
+   `fusion_trees(cat, kept_taking, root)` by comparing sector lists, and the $F$ data supplies only
+   the value and the copy.  It changes nothing (`/tmp/repro_fold.py` same three zeros) and makes 21
+   tests fail, so the missing piece is not the source of the keys.
+
+   What is missing is the written contract, so write it before the next attempt.  `FIndex` already
+   names the pieces: `sector` is the sector the inner vertex couples to, `inner` its vertex copy,
+   `outer` the vertex copy of the outer (closing) fusion; `block_keys` gives a block one copy per
+   copy of that closing vertex, so a block copy is the outer copy.  The open question is which vertex
+   of the gained tree the inner copy of the $F$ index numbers, and whether the moved leg enters the
+   gained tree with the charge it holds or with its dual.  A single unit test on one bend (the repro
+   is exactly that) should pin both, and only then is `bend_regrouping` worth touching again.
+
+   Measured while chasing the golden chain: `bend_regrouping` is never called by the test suite at
+   all (`TENTORCH_DEBUG_BEND=1 pytest tests` prints nothing), so the whole bending path is code no
+   test exercises; every failure above is on an untested path.  The one call the golden chain needs
+   is `dir=0 key (2,)x(2,) moved leg carrying (2,)`, and three conventions were tried on it: the
+   sectors of the gained tree taken from the $F$ index (zero), the leg pushed as `charge` (zero, and
+   21 tests fail), the leg pushed as `dual(charge)` (zero).  Reversing the arrow of the crossing leg,
+   `Leg::conj()` at the chain's `fold` and inside `bend_regrouping`, leaves the zero as well and only
+   desynchronises the plan's block keys from the chain's steps when done locally.
+
+   Before touching it again: a unit test that bends one charged leg (this repro is that test) has to
+   exist and fail, so that a version of the function can be judged without the golden chain in the
+   loop.
+
+8. `DMRG.energy()` and the sweep's own Lanczos value disagree for a `entered`-built MPO.
+   On the golden chain MPO (`bond_dim [1,6,6,6,1]`, `depth 3`, Fibonacci, `L=4`) the sweeps print
+   real energies that keep oscillating between -0.84 and -0.87, while `energy()` returns
+   `(0.11405533137814648-0.23181183981526893j)`.  The state also stays at bond dims `[2, 5, 2]`
+   with truncation `~1e-16`, so the sweep is not exploring: either the effective operator or the
+   environments are inconsistent for this operator.  For `heisenberg()` the two paths agree, so the
+   disagreement is a property of the operator, not of `energy()` alone.
+
+9. The golden chain's automaton is settled; the MPO cannot hold it while one charge per site is
+   allowed.  On the key charges $\sigma_1,\dots,\sigma_N$ ($N$ sites, both ends trivial) the
+   operator $-\sum_j P_j$ is a sum over $j$ of a term that reads $\sigma_{j-1}$ on the site to its
+   left, keeps the ket and bra charges $\sigma_j$ of its own site, and applies
+   $-\overline{v_{c'}}v_c$ with $v$ the trivial channel column of
+   $F^{\sigma_{j-1},\tau,\tau}_{\sigma_{j+1}}$ once $\sigma_{j+1}$ is known, on the site to its
+   right.  `/tmp/golden_dense_sum.py` sums those paths densely and reproduces
+   `/tmp/golden_exact.py` exactly for $L=4,6,8$ (`largest diff 0.0`, hermitian), so the rules are
+   right; two boundary cases matter: a term at the left end reads $\sigma_0$, a term at the right
+   end closes with $\sigma_{N+1}$, both trivial, and the closing site of such a term is the last
+   one.
+   Built as an `entered` MPO (`/tmp/golden_three.py`, `depth 3`, `bond [1,12,...,1]`) it does not
+   reproduce that matrix: `DMRG` returns complex energies far from the exact ones.  The reason is
+   the transfer charge.  The term changes the state's bond charge at one cut by
+   $\delta = \sigma_j' \ominus \sigma_j$, which is $0$ for some blocks and $\tau$ for others, and a
+   site tensor carries one charge for all of its blocks (`entered`'s `root`, stored once in
+   `Tensor.from_tuple`), so the two kinds cannot sit on the same site.  A trivial `bond` leg makes
+   it worse in a silent way: with both bond legs trivial only the diagonal blocks $(r,r)$ exist,
+   so every off-diagonal entry is dropped and the operator comes out diagonal (`/tmp/golden_two.py`
+   prints `(-1.0, 0.0)` against an exact matrix with off-diagonal $-0.4859$).
+   Either the term is split into one MPO per $\delta$ (two operators added), or `Tensor` has to
+   allow a charge per block.  Decide that before the next attempt at the golden chain.
+
+10. The golden chain MPO is not hermitian, and the measured reason is the charge of a term.
+
+   Met, not guessed: `MPS.expectation(op)` on random states at $L=4$ gives
+   `(-0.0651-0.1535j)`, `(-0.3923+0.2447j)`, `(-0.2526+0.1395j)`, `(-0.4907+0.6115j)`, and it is
+   complex at $L=5,6$ too, so the operator the engine builds satisfies $H \ne H^\dagger$; its
+   `expectation` must be real in every state.
+
+   Cause.  Each term of the automaton in `tentorch/tensors/TODOs.txt` item 9 is diagonal in the
+   physical labels at every site except the one that reads $\sigma_j$, where it is off diagonal by
+   $\delta = \sigma_j' \ominus \sigma_j$.  The bra and the ket then differ by $\delta$ over the whole
+   chain, while both boundary legs are trivial, so no block of the graded tensor can hold that
+   entry: `entered` writes it where the tree fuses and the tree does not, so the entry is dropped
+   silently and the operator comes out non hermitian.
+
+   The closing site must be off diagonal as well.  With the physical labels
+   $q_i = \sigma_i \ominus \sigma_{i-1}$ the term changes $q_j$ and $q_{j+1}$ by $\delta$ and
+   $-\delta = \delta$ (the sector is self dual), so the two ends of the term both move and the
+   charge closes.  `/tmp/golden_mpo_fixed.py` writes that: the reading site records
+   $(\sigma_j, \sigma_j')$ on the bond, the next one recovers $\sigma_{j+1}$ from its own label,
+   enumerates the outcomes of $\sigma_{j+1} \otimes \sigma_j$, and lands on
+   $-\overline{v_{c'}}v_c$.  That version is hermitian (`DMRG` at $L=4$ gives
+   `(-1.236067977497992-3.271501398655387e-13j)`), so the charge now closes, but the energy is
+   wrong: `-1.2361` against the exact `-2.5069`, and $L=6$ gives `-4.9435` against `-4.0259`.
+
+   What is left.  The amplitude is the one the mask has in the bond charge basis, where the entries
+   are $-\overline{v_{c'}}v_c$; carried into the physical basis every entry picks up the gauge
+   factors of the two bases, so the amplitude needs the quantum dimensions of the bond charges it
+   touches.  The bond charge basis of `/tmp/golden_exact.py` and the physical basis of the chain
+   have the same dimensions ($2, 5, 13, 34$ for $L=4,6,8,10$), so the two matrices are directly
+   comparable: fix the normalization by matching them entry by entry before touching `DMRG` again.
+
+11. The coupling api is back (`tentorch/networks/mpo.py`), and it is right.
+
+  `Hamiltonian(cat, physical, length)`, `add_couplings(operators, coupling = 1.0)` and `build()`
+  place a product of single site operators on every window that holds it.  The automaton keeps two
+  rails (`START`, `CLOSED`) and one state `(at, placed)` per coupling `at` and operator `placed`,
+  so a term opens on one site, walks, and closes on the site that carries its last operator; the
+  state `(at, len(window) - 1)` closes, which is why each bond is counted once.
+
+  Checked against a dense diagonalisation inside the trivial total charge sector
+  (`/tmp/couplings_verify.py`, spin one, `S . S = sz sz + (S+ S- + S- S+) / 2`):
+
+    L  DMRG              exact             size
+    2  -2.000000000000   -2.000000000000   3
+    3  -3.000000000000   -3.000000000000   7
+    4  -4.645751311065   -4.645751311065   19
+    5  -5.830212522771   -5.830212522771   51
+    6  -7.370274969425   -7.370274969425   141
+
+  A dense basis that ignores the total charge gives `-2, -3, -4.6458, -5.8302, -7.3703` for the
+  three couplings but `-3` for the `sz` only chain at $L=3$ where the charged sector holds `-1`;
+  the constrained basis is the only one to compare against.
+
+12. Where the golden chain stands: the split exists, the assembly does not.
+
+  The pair operator is one `entered` tensor with four legs, its blocks diagonal in the sector
+  (`(0,), (0,)` and `(1,), (1,)`), so `permute([0, 2], [1, 3])` reads it as
+  `(out_1, in_1 | out_2, in_2)` and `svd(joined, [0, 1], 64, 1e-14, 0)` splits it into
+  `(out_1, in_1 | k)` and `(k | out_2, in_2)`.  The bond `k` carries `(0,): 2, (1,): 3` and the
+  singular values are `1, 0.618, 1, 1, 0.786`: the operator has rank five across the pair, so the
+  two site window needs five channels and cannot be one product of two single site operators.
+
+  What is missing is only the assembly: a lattice site has legs `(bond_l, out | in, bond_r)` while
+  the factor has `(out, in | k)`, and the entry of the site tensor has to read the matching matrix
+  element of the factor, with the block copy of `k` giving the channel.  Building that from the
+  factor blocks is the next step; `entered` cannot express it because the factor data are matrices,
+  not one number per tree.
+
+13. The assembly is blocked on one reading, and it is the charged fold again.
+
+  The block index convention is decoded (`entered` with a counting entry on the pair legs): the
+  rows of a block enumerate the trees of the codomain side and the columns those of the domain
+  side, both in the order `fusion_trees` returns them, and the calls come row major:
+
+    block (0,) (0,) [[1, 2], [3, 4]]          # (0,)(0,) (0,)(1,) (1,)(0,) (1,)(1,)
+    block (1,) (1,) [[5, 6, 7], ... ]         # (0,)(1,) (1,)(0,) (1,)(1,)
+
+  so the index bookkeeping is reproducible in Python from `fusion_trees` and `Leg.multiplicity`.
+
+  What is left is one reading.  The split of the pair operator gives the left factor the legs
+  `(out_1, in_1 | k)`; a lattice site needs `(bond_l, out_1 | in_1, bond_r)`, so `in_1` has to
+  cross the cut.  It is the last codomain leg but not the last leg on the boundary, so this is
+  `permute` and not `recut`, and the leg is charged: exactly the case where `bend_regrouping`
+  drops the block and returns zeros (`/tmp/repro_fold.py`).  So the assembly does not need new
+  machinery, it needs that fold to work.
+
+  One interface fact worth fixing with it: `tentorch/_ext/__init__.pyi:257` declares
+  `Tensor.braid(position, exponent)`, `tentorch/tensors/tensor.h` has no such method and the
+  bindings do not expose one, so the stub promises a call that raises `AttributeError`.
+
+14. Superseded by 2: with the bent leg conjugated, lifting every domain leg closes on `qtotal`
+    again, and no block has to be dropped.
+    `reading` lifts every domain leg, and a block whose total charge is not trivial cannot close.
+  `Tensor::permute` reaches any reading through `reading` (`tentorch/tensors/place.cpp`), which folds
+  every domain leg up, sorts the codomain, and folds the wanted domain back.  The all-up state has an
+  empty domain, and `block_keys` demands `n_symbol(root, dual(trivial), qtotal)`, so the codomain root
+  must be `qtotal`.  For a block whose legs cannot fuse to `qtotal` that state has no tree: the fold
+  plan is empty and the block is written as zeros.  Measured on `/tmp/repro_fold.py` (u1,
+  `physical = Leg(u1, [(2,), (0,), (-2,)], (1, 1, 1))`, `right = Leg(u1, [(2,)], (1,))`, one block
+  `(2,) x (2,)` with `qtotal = (0,)`):
+    `fusion_trees(u1, [one, physical, right], (0,))` is `[([(0,), (-2,), (2,)], [(-2,)], (0, 0))]`,
+  so closing the three codomain legs needs the physical leg in the `(-2,)` block, while the tensor's
+  block has it in `(2,)`; `0 + 2 + 2 = 4` is not the total charge.  The debug prints that showed the
+  miss (`bend miss ... rows: |0,|-2,|2,|` against `extended |0,|2,|-2,|`) are reproducible with
+  `TENTORCH_DEBUG_BEND=1` on that script.
+  The readings that stay valid, measured with `/tmp/probe_recut.py` on the same tensor:
+    `recut([0])` 1 block, 1+0j;  `recut([0, 1])` 1+0j;  `recut([])` 1+0j;  `recut([1])`, `recut([2])`,
+    `recut([0, 2])` raise "cannot carry a leg past another".
+  So folding legs down is always safe, folding up to an empty domain is not, and lifting everything is
+  only safe when the whole tensor is in the trivial charge.  The fix is to sort without emptying the
+  domain: move the cut with `recut` and swap legs only inside the side they already sit on.
+  Until that exists, a caller that has to relabel a charged tensor can move the blocks itself:
+  `to_tuple()` / `from_tuple(cat, codomain, domain, qtotal, blocks)` take the legs and the blocks in
+  any order, and the row and column order of a block follows `fusion_trees` and `Leg.multiplicity`.
+
+15. The golden chain in the key-charge basis has no MPO in this engine, and the reason is a counting.
+  The chain is `N` tau anyons with the ends trivial, so its Hilbert space is the fusion space of the
+  `N` leaves, of dimension 2, 5, 13, 34 for `N = 4, 6, 8, 10` (`/tmp/golden_exact.py`, matching
+  Pfeifer et al.: `E/L -> -0.763932`).  The leaves are all tau, so an MPS over this space needs a
+  physical leg with the single sector `tau` and bond legs carrying the channels: physical dimension
+  one.  `MPO.expectation` contracts the operator's physical legs with the state's physical legs and
+  its virtual legs with each other only, so an MPO of physical dimension one is a scalar times the
+  identity on that space: it cannot be `-sum_j P_j`, whose terms change the bond channel `j`.
+  Measured on `N = 4`: the exact matrix in the two-state basis is
+  `[[2.382, 0.4859], [0.4859, 0.618]]`, eigenvalues `-2.50694192` and `-0.49305808`, and the two
+  states are `(0, 1, 0, 1, 0)` and `(0, 1, 1, 1, 0)` (the internal channels of the leaf chain).
+  An MPO that carries the same amplitudes over a physical leg with two sectors `[0, 1]` does not act
+  on that two-state space: the automaton of `/tmp/golden_mpo_fixed.py` is Hermitian but its dense
+  matrix over the `[0, 1]` sequences is eight-dimensional at `N = 4`, and its DMRG energy is
+  `-1.236067977`, a mixture of other sectors.  The same obstruction holds for every label carrying
+  anyon I have tried: the bond legs of the operator can only see the operator's own bookkeeping, so
+  an amplitude that depends on the state's channel has nowhere to live.
+  What can still be done, and what each costs:
+    - the inner bond: let a leg of the operator carry fusion trees, so its sectors name channels and
+      the amplitude has a place to live.  This is the `Leg`/block-key layer of the C++, the only route
+      that keeps the model exactly as written;
+    - a mapping: rewrite the same spectrum as a chain whose *physical* leg is the channel (a dimer or
+      bosonized form).  Cheaper, but it is a different Hamiltonian and the mapping has to be derived
+      and checked against `-2.506941916` before it means anything.
+
+16. The golden chain cannot be a matrix product operator, and the split proves it.
+    Building the pair projector `pair = entered(fibonacci, [physical, physical], [physical,
+    physical], mask)` with `mask = 1` when both trees are coupled to the trivial sector, reading it
+    as `(out1, in1 | out2, in2)` by `permute([0, 2], [1, 3])` and splitting over `[0, 1]` gives five
+    singular values `1, 0.618034, 1, 1, 0.786151` on a bond leg of `(0,): 2, (1,): 3`.  Picking one
+    copy of that leg with `contract(left, picker, [2], [0], sector)` gives two single site factors
+    `A`, `B`; the copy carries the charge of the pair's bond.
+    Handing the five products to `Hamiltonian.add_couplings` fails in `_transfer`:
+    `ValueError: an operator carries 2 charges, not one`, because a factor over the bond charge `tau`
+    has entries at `(tau, tau)` (charge `0`) as well as at `(0, tau)` (charge `tau`).
+    The reason is structural: the projector's amplitude is `-conj(v[c']) v[c]` with `v` read off
+    `F^(sigma_{j-1}, tau, tau)_(sigma_{j+1})`, so it depends on the bond charges on *both* sides of
+    the pair.  A matrix product operator carries its own auxiliary charge, and `expectation`
+    contracts that auxiliary leg with itself, so the state's bond charges never reach the operator.
+    A two site window, however, does span the three bonds `(sigma_{j-1}, sigma_j, sigma_{j+1})`, so
+    the projector can be applied inside a two site update; what it cannot be is an `MPO`.
+    Two ways out, both real work:
+      (a) a window operator (a hook `apply(at, window)` on the model, DMRG's `action` calls it);
+      (b) legs that carry fusion trees, so the tree data lives on the tensor instead of on the state.
+
+17. A block key carries the total charge, not a charge across a cut.
+    A tensor has one `qtotal`, and its blocks are the pairs (r, s) with n_symbol(r, dual(s), qtotal) > 0
+    (layout.cpp:34). For an operator that conserves the total charge, qtotal is trivial, so r = s in
+    every block and the charge a term moves across a cut is invisible in the block structure.
+    Measured on the spin one S.S window (entered over two physical legs, four legs in the pair tree):
+      - the tensor is exact against the dense matrix (largest diff 0.0);
+      - permute([0, 2], [1, 3]) to the cut tree keeps 5 diagonal blocks and drops 6 of its 12 nonzero
+        entries -- exactly the ones whose two halves carry different totals;
+      - entered(..., root = (delta,)) does not help: it keeps blocks with r = s + delta, and every
+        block of a conserving operator has r = s, so the delta = +-2 pieces come out empty;
+      - a tensor with qtotal = (2,) does hold blocks with r != s (probe_blocks.py: the raising
+        operator without root is silently all zero; with root = (2,) it has blocks (0,)-(-2,) and
+        (2,)-(0,)).
+    Cure: a cut decomposition cannot go through `permute`. Read the window tensor into a dense array
+    over the sector labels (`Hamiltonian._dense`, mpo.py) and factor there, as `automaton` does; the
+    site tensors are then rebuilt with `entered`, whose legs already sit on the right sides.
+    Done this way: `Hamiltonian.add_projector(window)` -> `build()` reads the window to a dense array
+    and hands it to `automaton`. Verified on the spin one S.S window for L = 2..6: -2, -3,
+    -4.645751311065, -5.830212522771, -7.370274969425, every one within 1e-14 of exact
+    diagonalisation, and the suite is 59 passed, 1 skipped, 3 xfailed.
+
+18. The golden chain still stops at the automaton, not at the MPO semantics.
+    `automaton` (models/term.py:47) groups the rows of the window operator by the charge one row
+    transfers, and raises `the charges (1,) and (1,) fuse into 2 charges, not one` when a single
+    operator entry can transfer either of two charges -- which is exactly what a tau on tau does in
+    Fibonacci (tau x tau = 0 + tau). Handing the golden projector to `add_projector` therefore hits
+    the same wall as before, from a different direction.
+    What is missing is a virtual leg that carries the fusion tree of the cut rather than only its
+    charge, so an entry whose transfer is ambiguous can be resolved by the tree. In Python that is a
+    bond whose copies are indexed by trees (a dict copy -> FusionTree, read by the entry function);
+    it needs the state side as well, so the MPS bond must carry trees too.
+
+19. One door: a window operator, read into a chain by the Schmidt decomposition of every cut.
+    `Hamiltonian` no longer keeps couplings and an automaton beside each other: it holds one window
+    tensor, `add_projector` sums windows of equal depth into it, and `build()` reads it to a dense
+    array graded by the physical leg (`_dense`, which now handles a sector carried by several copies,
+    as `no_symmetry` needs) and hands it to `automaton`. `add_couplings` survives only as sugar: it
+    reads a product of single site operators into the same window tensor and calls `add_projector`.
+    `heisenberg` is now the window operator of one bond plus that door; its hand-written automaton
+    (states, charges, `_site`, `_states`, the three operator matrices) is gone.
+    Measured: energies through the door are -0.75, -1.616025403784, -2.493577133888 for L = 2, 4, 6
+    under both u1 and no_symmetry, matching the exact values to <= 7e-11 (the DMRG tolerance at L=6).
+
+20. The golden chain runs, written over the bond charges.
+    A term $P_j$ changes only the bond charge $\\sigma_j$; its amplitude is the trivial column of
+    $F^{\\sigma_{j-1}\\tau\\tau}_{\\sigma_{j+1}}$, so one term spans three consecutive bond charges and the
+    operator is a three site automaton over an abelian chain of charges, not over the anyon legs.
+    `tentorch/models/golden.py` builds it (`golden(anyons)`, states start/closed/open/open2, bond 12),
+    and `tests/test_golden.py` compares against the dense bond charge matrix:
+      anyons 4 -> -2.506941916, 6 -> -4.025955608, 8 -> -5.548886594, all within 1e-8.
+    Two boundary rules are load bearing: only the first site may open a term whose left neighbour is
+    the fixed trivial charge, and the last site closes with the right neighbour fixed to it. Without
+    the first gate the extra terms give -2.0 / -4.46 / -6.93.
+    What this does not give: the operator over the anyon legs themselves. There the physical leg is a
+    single tau, a tensor has one qtotal, and a term that changes a bond charge has no block to live in
+    -- which is why the anyon-leg route kept writing zeros.
+
+21. The pair split now exists, and the reconstruction carries the vertex weight.
+  With 2 settled, `window.permute([0, 2], [1, 3])` (`tentorch/tensors/place.cpp`) carries the charged
+  legs: the SU(2) spin-1 window keeps its norm and the split runs.  `svd(joined, [0, 1], ...)` gives a
+  bond whose sectors are the cut charges, `(0,)`, `(2,)`, `(4,)` for the spin-1 pair, and the values
+  `0.745356, 0.645497, 0.166667` for the projector on the spin-2 channel.
+  What does not line up yet: `contract(left, right, [2], [0])` returns three times the norm of the
+  window (`inner` gives `3.0` against `1.0`), which is `q_dim((2,)) = 3`.  The legs of a tensor are
+  isometries onto their trees and a tree of root `r` has squared norm `d_r`
+  (`tentorch/symmetry/cat/group.cpp:30-60`), so a factor `U` read off a block has to be divided by the
+  vertex weight of the tree it sits on before it is a site tensor.  This is the same weight that made
+  `P0` read `1/3` and `P2` read `sqrt(5)/3` in the earlier calibration.
