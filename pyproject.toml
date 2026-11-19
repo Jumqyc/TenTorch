@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "tentorch"
 version = "0.1.0"
-description = "Block-sparse tensor networks: MPS, MPO, the DMRG sweep, the symmetry behind them, and the Gaussian fermion states built on the same pieces"
+description = "Block-sparse tensor networks: MPS, MPO, the DMRG sweep and the symmetry behind them"
 requires-python = ">=3.12"
 dependencies = ["torch"]
 
@@ -17,4 +17,3 @@ exclude = ["tentorch.*.cuda.build*"]
 
 [tool.setuptools.package-data]
 tentorch = ["**/*.cpp", "**/*.h", "**/*.pyi"]
-"tentorch.linalg.freefermion.cuda" = ["*.cu"]

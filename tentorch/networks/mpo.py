@@ -199,9 +199,14 @@ class Hamiltonian:
 
         def entry(tree_out: FusionTree, copy_out: tuple[int, ...], tree_in: FusionTree,
                   copy_in: tuple[int, ...]) -> float:
-            '''One on the entries the two sides share, zero on the others.'''
-            return 1.0 if (tree_out.sectors[1] == tree_in.sectors[0]
-                           and copy_out[1] == copy_in[0]) else 0.0
+            '''One on the entries the two sides share, zero on the others: the charge goes through
+            both the physical leg and the virtual one, so a bond that carries more than one sector
+            has to keep the one it came in on.'''
+            same_physical = (tree_out.sectors[1] == tree_in.sectors[0]
+                             and copy_out[1] == copy_in[0])
+            same_virtual = (tree_out.sectors[0] == tree_in.sectors[1]
+                            and copy_out[0] == copy_in[1])
+            return 1.0 if (same_physical and same_virtual) else 0.0
 
         site = entered(self.cat, [one, self.physical], [self.physical, one], entry)
         return MPO([site] * self.length, self.physical, self.cat)
