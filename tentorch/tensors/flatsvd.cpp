@@ -1,5 +1,5 @@
-// The decompositions of a per-leg tensor: every block is a dense matrix once the legs are put in
-// their order, and the bond leg collects the singular triples sector by sector.
+// The decompositions of a per-leg tensor: the legs on one side of a split fix the rows of a block
+// matrix, and the charge of the other side fixes where its columns land on the bond.
 #include "flatsvd.h"
 
 #include <algorithm>
@@ -91,18 +91,71 @@ namespace sym::flat
       return Leg(cat, std::move(sectors), std::move(counts));
     }
 
-    // One block of the split: its singular triples and where its kept ones land on the bond.
-    struct Factor
+    // One block of a group: where its columns sit in the group's stacked matrix.
+    struct Part
     {
+      std::vector<int64_t> right_key;
+      std::vector<int64_t> right_shape;
+      int64_t rows = 0;
+      int64_t cols = 0;
+      int64_t offset = 0;  // the first column in the stacked matrix
+    };
+
+    // The blocks that share a left sector tuple and a bond sector: one stacked matrix, one
+    // decomposition.  Its rows are the multiplicities of the left legs, its columns the
+    // multiplicities of every right block of the group laid side by side.
+    struct Group
+    {
+      std::vector<int64_t> left_key;
+      std::vector<int64_t> left_shape;
       Sector bond = {};
+      std::vector<Part> parts;
       at::Tensor u;
       at::Tensor values;
       at::Tensor vh;
+      int64_t rows = 0;
+      int64_t cols = 0;
       int64_t kept = 0;
-      int64_t offset = 0;
-      std::vector<int64_t> left_key;
-      std::vector<int64_t> right_key;
+      int64_t offset = 0;  // the first multiplet of the group inside its bond sector
     };
+
+    // The order a group is laid out in: by its left sector tuple, then by its bond sector.
+    std::vector<int64_t> ordered_groups(const std::vector<Group> &groups)
+    {
+      std::vector<int64_t> order(groups.size());
+      for (size_t at = 0; at < order.size(); ++at) order.at(at) = static_cast<int64_t>(at);
+      std::stable_sort(order.begin(), order.end(), [&](const int64_t a, const int64_t b)
+      {
+        const std::vector<int64_t> &one = groups.at(static_cast<size_t>(a)).left_key;
+        const std::vector<int64_t> &other = groups.at(static_cast<size_t>(b)).left_key;
+        if (one != other) return std::lexicographical_compare(one.begin(), one.end(), other.begin(), other.end());
+        return groups.at(static_cast<size_t>(a)).bond < groups.at(static_cast<size_t>(b)).bond;
+      });
+      return order;
+    }
+
+    // The stacked matrix a group decomposes: the blocks' matrices side by side.
+    at::Tensor stacked(const Tensor &tensor, const std::vector<int64_t> &left,
+                       const std::vector<int64_t> &right, Group &group)
+    {
+      at::Tensor matrix = at::zeros({group.rows, group.cols}, at::TensorOptions().dtype(at::kComplexDouble));
+      for (Part &part : group.parts)
+      {
+        std::vector<int64_t> left_key = group.left_key;
+        std::vector<int64_t> full(static_cast<size_t>(tensor.nlegs()), 0);
+        for (size_t at = 0; at < left.size(); ++at) full.at(static_cast<size_t>(left.at(at))) = left_key.at(at);
+        for (size_t at = 0; at < right.size(); ++at) full.at(static_cast<size_t>(right.at(at))) = part.right_key.at(at);
+        std::vector<int64_t> order = left;
+        order.insert(order.end(), right.begin(), right.end());
+        const std::vector<int64_t> left_shape = shape_of(tensor, left, full);
+        const std::vector<int64_t> right_shape = shape_of(tensor, right, full);
+        const at::Tensor data = tensor.blocks.at(full);
+        const at::Tensor block = data.permute(order).contiguous().reshape(
+          {product_of(left_shape), product_of(right_shape)});
+        matrix.narrow(1, part.offset, part.cols).copy_(block);
+      }
+      return matrix;
+    }
 
   } // namespace
 
@@ -118,39 +171,59 @@ namespace sym::flat
       throw std::invalid_argument("the values are absorbed in 0, 1, 2 or 3 ways, not " +
                                   std::to_string(absorb));
     const std::vector<int64_t> right = right_of(tensor, left);
-    std::vector<Factor> factors;
+    // Group the blocks by their left sector tuple and their bond sector.
+    std::vector<Group> groups;
+    std::map<std::pair<std::vector<int64_t>, Sector>, int64_t> index;
     for (const auto &[key, data] : tensor.blocks)
     {
-      std::vector<int64_t> order = left;
-      order.insert(order.end(), right.begin(), right.end());
-      const std::vector<int64_t> left_shape = shape_of(tensor, left, key);
-      const std::vector<int64_t> right_shape = shape_of(tensor, right, key);
-      const at::Tensor matrix =
-        data.permute(order).contiguous().reshape({product_of(left_shape), product_of(right_shape)});
-      auto [u, values, vh] = at::linalg_svd(matrix, false);
-      Factor factor;
-      factor.bond = charge_of(tensor, right, key);
-      factor.u = std::move(u);
-      factor.values = std::move(values);
-      factor.vh = std::move(vh);
-      factor.left_key = block_key_of(left, key);
-      factor.right_key = block_key_of(right, key);
-      factors.push_back(std::move(factor));
+      const std::vector<int64_t> left_key = block_key_of(left, key);
+      const Sector bond = charge_of(tensor, right, key);
+      const auto found = index.find({left_key, bond});
+      int64_t group = 0;
+      if (found == index.end())
+      {
+        group = static_cast<int64_t>(groups.size());
+        index.emplace(std::make_pair(left_key, bond), group);
+        Group fresh;
+        fresh.left_key = left_key;
+        fresh.left_shape = shape_of(tensor, left, key);
+        fresh.bond = bond;
+        fresh.rows = product_of(fresh.left_shape);
+        groups.push_back(std::move(fresh));
+      }
+      else group = found->second;
+      Part part;
+      part.right_key = block_key_of(right, key);
+      part.right_shape = shape_of(tensor, right, key);
+      part.rows = groups.at(static_cast<size_t>(group)).rows;
+      part.cols = product_of(part.right_shape);
+      part.offset = groups.at(static_cast<size_t>(group)).cols;
+      groups.at(static_cast<size_t>(group)).cols += part.cols;
+      groups.at(static_cast<size_t>(group)).parts.push_back(std::move(part));
     }
-    // Rank every singular value of every block together, drop the small ones and cap the survivors.
+    for (Group &group : groups)
+    {
+      const at::Tensor matrix = stacked(tensor, left, right, group);
+      auto [u, values, vh] = at::linalg_svd(matrix, false);
+      group.u = u;
+      group.values = values;
+      group.vh = vh;
+    }
+    // Rank every singular value of every group together, drop the small ones and cap the
+    // survivors; a group's kept values are a leading run of its own descending values.
     struct Candidate
     {
       double value = 0.0;
-      size_t factor = 0;
-      int64_t index = 0;
+      size_t group = 0;
+      int64_t rank = 0;
     };
     std::vector<Candidate> candidates;
-    for (size_t at = 0; at < factors.size(); ++at)
+    for (size_t at = 0; at < groups.size(); ++at)
     {
-      const at::Tensor host = factors.at(at).values.to(at::kCPU).to(at::kDouble).contiguous();
+      const at::Tensor host = groups.at(at).values.to(at::kCPU).to(at::kDouble).contiguous();
       const double *values = host.data_ptr<double>();
-      for (int64_t index = 0; index < static_cast<int64_t>(host.numel()); ++index)
-        candidates.push_back(Candidate{values[index], at, index});
+      for (int64_t rank = 0; rank < static_cast<int64_t>(host.numel()); ++rank)
+        candidates.push_back(Candidate{values[rank], at, rank});
     }
     std::stable_sort(candidates.begin(), candidates.end(),
                      [](const Candidate &a, const Candidate &b) { return a.value > b.value; });
@@ -158,15 +231,17 @@ namespace sym::flat
     if (max_bond.has_value() && static_cast<int64_t>(candidates.size()) > *max_bond)
       candidates.resize(static_cast<size_t>(*max_bond));
     for (const Candidate &candidate : candidates)
-      factors.at(candidate.factor).kept = std::max(factors.at(candidate.factor).kept, candidate.index + 1);
+      groups.at(candidate.group).kept = std::max(groups.at(candidate.group).kept, candidate.rank + 1);
+    // The bond sectors collect the groups that share a far-side charge, in a fixed order.
+    const std::vector<int64_t> order = ordered_groups(groups);
     std::map<Sector, int64_t> multiplets;
-    for (const Factor &factor : factors)
-      if (factor.kept > 0) multiplets[factor.bond] += factor.kept;
     std::map<Sector, int64_t> next;
-    for (Factor &factor : factors)
+    for (const int64_t at : order)
     {
-      factor.offset = next[factor.bond];
-      next[factor.bond] += factor.kept;
+      Group &group = groups.at(static_cast<size_t>(at));
+      group.offset = next[group.bond];
+      next[group.bond] += group.kept;
+      if (group.kept > 0) multiplets[group.bond] += group.kept;
     }
     const Leg bond = bond_leg(tensor.cat, multiplets);
     std::vector<Leg> first_legs;
@@ -196,56 +271,39 @@ namespace sym::flat
       placed[sector] = run;
       run += count;
     }
-    for (const Factor &factor : factors)
+    for (const int64_t at : order)
     {
-      if (factor.kept == 0) continue;
-      const int64_t bond_block = block_of(bond, factor.bond);
-      const int64_t bond_count = bond.multiplicity(bond_block);
-      const std::vector<int64_t> left_shape = shape_of(tensor, left, [&]
-      {
-        std::vector<int64_t> full(static_cast<size_t>(tensor.nlegs()), 0);
-        for (size_t at = 0; at < left.size(); ++at) full.at(static_cast<size_t>(left.at(at))) = factor.left_key.at(at);
-        for (size_t at = 0; at < right.size(); ++at) full.at(static_cast<size_t>(right.at(at))) = factor.right_key.at(at);
-        return full;
-      }());
-      const std::vector<int64_t> right_shape = shape_of(tensor, right, [&]
-      {
-        std::vector<int64_t> full(static_cast<size_t>(tensor.nlegs()), 0);
-        for (size_t at = 0; at < left.size(); ++at) full.at(static_cast<size_t>(left.at(at))) = factor.left_key.at(at);
-        for (size_t at = 0; at < right.size(); ++at) full.at(static_cast<size_t>(right.at(at))) = factor.right_key.at(at);
-        return full;
-      }());
-      at::Tensor u = factor.u.narrow(1, 0, factor.kept);
-      at::Tensor vh = factor.vh.narrow(0, 0, factor.kept);
-      const at::Tensor kept_values = factor.values.narrow(0, 0, factor.kept);
+      Group &group = groups.at(static_cast<size_t>(at));
+      if (group.kept == 0) continue;
+      const int64_t bond_block = block_of(bond, group.bond);
+      at::Tensor u = group.u.narrow(1, 0, group.kept);
+      at::Tensor vh = group.vh.narrow(0, 0, group.kept);
+      const at::Tensor kept_values = group.values.narrow(0, 0, group.kept);
       if (absorb == 3)
       {
         u = u * kept_values.sqrt();
         vh = kept_values.sqrt().unsqueeze(1) * vh;
       }
-      else if (absorb == 1)
-      {
-        u = u * kept_values;
-      }
-      else if (absorb == 2)
-      {
-        vh = kept_values.unsqueeze(1) * vh;
-      }
-      std::vector<int64_t> first_key = factor.left_key;
+      else if (absorb == 1) u = u * kept_values;
+      else if (absorb == 2) vh = kept_values.unsqueeze(1) * vh;
+      std::vector<int64_t> first_key = group.left_key;
       first_key.push_back(bond_block);
-      std::vector<int64_t> u_shape = left_shape;
-      u_shape.push_back(factor.kept);
       at::Tensor &first_block = first.blocks.at(first_key);
-      first_block.narrow(first_block.dim() - 1, factor.offset, factor.kept).copy_(u.reshape(u_shape));
-      std::vector<int64_t> second_key{bond_block};
-      second_key.insert(second_key.end(), factor.right_key.begin(), factor.right_key.end());
-      std::vector<int64_t> vh_shape{factor.kept};
-      vh_shape.insert(vh_shape.end(), right_shape.begin(), right_shape.end());
-      at::Tensor &second_block = second.blocks.at(second_key);
-      second_block.narrow(0, factor.offset, factor.kept).copy_(vh.reshape(vh_shape));
-      values.narrow(0, placed.at(factor.bond) + factor.offset, factor.kept)
+      std::vector<int64_t> u_shape = group.left_shape;
+      u_shape.push_back(group.kept);
+      first_block.narrow(first_block.dim() - 1, group.offset, group.kept).copy_(u.reshape(u_shape));
+      for (const Part &part : group.parts)
+      {
+        std::vector<int64_t> second_key{bond_block};
+        second_key.insert(second_key.end(), part.right_key.begin(), part.right_key.end());
+        at::Tensor &second_block = second.blocks.at(second_key);
+        std::vector<int64_t> piece_shape{group.kept};
+        piece_shape.insert(piece_shape.end(), part.right_shape.begin(), part.right_shape.end());
+        const at::Tensor piece = vh.narrow(1, part.offset, part.cols).contiguous().reshape(piece_shape);
+        second_block.narrow(0, group.offset, group.kept).copy_(piece);
+      }
+      values.narrow(0, placed.at(group.bond) + group.offset, group.kept)
         .copy_(kept_values.to(at::kComplexDouble));
-      (void)bond_count;
     }
     return Split{std::move(first), std::move(values), std::move(second)};
   }
@@ -267,25 +325,59 @@ namespace sym::flat
   namespace
   {
 
-    // The two factors of a decomposition whose bond sectors are the right charges of the blocks.
-    Decomposition assemble(const Tensor &tensor, const std::vector<int64_t> &left,
-                           const std::vector<int64_t> &right,
-                           const std::vector<std::vector<int64_t>> &left_keys,
-                           const std::vector<std::vector<int64_t>> &right_keys,
-                           const std::vector<Sector> &bond_sectors,
-                           const std::vector<at::Tensor> &first_blocks,
-                           const std::vector<at::Tensor> &second_blocks,
-                           const std::vector<int64_t> &kept)
+    // The blocks of a split, grouped by their left sector tuple and their bond sector, with the
+    // stacked matrix of each group.
+    std::vector<Group> grouped(const Tensor &tensor, const std::vector<int64_t> &left,
+                               const std::vector<int64_t> &right)
+    {
+      std::vector<Group> groups;
+      std::map<std::pair<std::vector<int64_t>, Sector>, int64_t> index;
+      for (const auto &[key, data] : tensor.blocks)
+      {
+        const std::vector<int64_t> left_key = block_key_of(left, key);
+        const Sector bond = charge_of(tensor, right, key);
+        const auto found = index.find({left_key, bond});
+        int64_t group = 0;
+        if (found == index.end())
+        {
+          group = static_cast<int64_t>(groups.size());
+          index.emplace(std::make_pair(left_key, bond), group);
+          Group fresh;
+          fresh.left_key = left_key;
+          fresh.left_shape = shape_of(tensor, left, key);
+          fresh.bond = bond;
+          fresh.rows = product_of(fresh.left_shape);
+          groups.push_back(std::move(fresh));
+        }
+        else group = found->second;
+        Part part;
+        part.right_key = block_key_of(right, key);
+        part.right_shape = shape_of(tensor, right, key);
+        part.rows = groups.at(static_cast<size_t>(group)).rows;
+        part.cols = product_of(part.right_shape);
+        part.offset = groups.at(static_cast<size_t>(group)).cols;
+        groups.at(static_cast<size_t>(group)).cols += part.cols;
+        groups.at(static_cast<size_t>(group)).parts.push_back(std::move(part));
+      }
+      for (Group &group : groups) group.u = stacked(tensor, left, right, group);
+      return groups;
+    }
+
+    // The two factors and the bond they share, placed on the groups' offsets.
+    Decomposition assembled(const Tensor &tensor, const std::vector<int64_t> &left,
+                            const std::vector<int64_t> &right, const std::vector<int64_t> &order,
+                            std::vector<Group> &groups,
+                            const std::vector<at::Tensor> &firsts,
+                            const std::vector<at::Tensor> &seconds)
     {
       std::map<Sector, int64_t> multiplets;
-      for (size_t at = 0; at < kept.size(); ++at)
-        if (kept.at(at) > 0) multiplets[bond_sectors.at(at)] += kept.at(at);
       std::map<Sector, int64_t> next;
-      std::vector<int64_t> offset(kept.size(), 0);
-      for (size_t at = 0; at < kept.size(); ++at)
+      for (const int64_t at : order)
       {
-        offset.at(at) = next[bond_sectors.at(at)];
-        next[bond_sectors.at(at)] += kept.at(at);
+        Group &group = groups.at(static_cast<size_t>(at));
+        group.offset = next[group.bond];
+        next[group.bond] += group.kept;
+        if (group.kept > 0) multiplets[group.bond] += group.kept;
       }
       const Leg bond = bond_leg(tensor.cat, multiplets);
       std::vector<Leg> first_legs;
@@ -307,53 +399,39 @@ namespace sym::flat
       Tensor first = empty(tensor.cat, std::move(first_legs), std::move(first_above), tensor.qtotal);
       Tensor second = empty(tensor.cat, std::move(second_legs), std::move(second_above),
                             tensor.cat->trivial());
-      for (size_t at = 0; at < kept.size(); ++at)
+      std::map<Sector, int64_t> placed;
+      int64_t run = 0;
+      for (const auto &[sector, count] : multiplets)
       {
-        if (kept.at(at) == 0) continue;
-        const int64_t bond_block = block_of(bond, bond_sectors.at(at));
-        std::vector<int64_t> first_key = left_keys.at(at);
+        placed[sector] = run;
+        run += count;
+      }
+      for (const int64_t at : order)
+      {
+        Group &group = groups.at(static_cast<size_t>(at));
+        if (group.kept == 0) continue;
+        const int64_t bond_block = block_of(bond, group.bond);
+        std::vector<int64_t> first_key = group.left_key;
         first_key.push_back(bond_block);
-        std::vector<int64_t> second_key{bond_block};
-        second_key.insert(second_key.end(), right_keys.at(at).begin(), right_keys.at(at).end());
         at::Tensor &first_block = first.blocks.at(first_key);
-        const int64_t first_dim = first_block.dim() - 1;
-        first_block.narrow(first_dim, offset.at(at), kept.at(at)).copy_(first_blocks.at(at));
-        at::Tensor &second_block = second.blocks.at(second_key);
-        second_block.narrow(0, offset.at(at), kept.at(at)).copy_(second_blocks.at(at));
+        const at::Tensor &one = firsts.at(static_cast<size_t>(at));
+        std::vector<int64_t> one_shape = group.left_shape;
+        one_shape.push_back(group.kept);
+        first_block.narrow(first_block.dim() - 1, group.offset, group.kept)
+          .copy_(one.narrow(0, 0, group.kept).reshape(one_shape));
+        for (const Part &part : group.parts)
+        {
+          std::vector<int64_t> second_key{bond_block};
+          second_key.insert(second_key.end(), part.right_key.begin(), part.right_key.end());
+          at::Tensor &second_block = second.blocks.at(second_key);
+          std::vector<int64_t> piece_shape{group.kept};
+          piece_shape.insert(piece_shape.end(), part.right_shape.begin(), part.right_shape.end());
+          second_block.narrow(0, group.offset, group.kept)
+            .copy_(seconds.at(static_cast<size_t>(at)).narrow(1, part.offset, part.cols)
+                     .contiguous().reshape(piece_shape));
+        }
       }
       return Decomposition{std::move(first), std::move(second)};
-    }
-
-    // The blocks of a split, once each: the left and right keys and the matrix every block makes.
-    struct Block
-    {
-      std::vector<int64_t> left_key;
-      std::vector<int64_t> right_key;
-      Sector bond = {};
-      at::Tensor matrix;
-      std::vector<int64_t> left_shape;
-      std::vector<int64_t> right_shape;
-    };
-
-    std::vector<Block> blocks_of(const Tensor &tensor, const std::vector<int64_t> &left,
-                                 const std::vector<int64_t> &right)
-    {
-      std::vector<Block> blocks;
-      for (const auto &[key, data] : tensor.blocks)
-      {
-        Block block;
-        std::vector<int64_t> order = left;
-        order.insert(order.end(), right.begin(), right.end());
-        block.left_shape = shape_of(tensor, left, key);
-        block.right_shape = shape_of(tensor, right, key);
-        block.bond = charge_of(tensor, right, key);
-        block.matrix = data.permute(order).contiguous().reshape(
-          {product_of(block.left_shape), product_of(block.right_shape)});
-        block.left_key = block_key_of(left, key);
-        block.right_key = block_key_of(right, key);
-        blocks.push_back(std::move(block));
-      }
-      return blocks;
     }
 
   } // namespace
@@ -361,58 +439,35 @@ namespace sym::flat
   Decomposition qr(const Tensor &tensor, const std::vector<int64_t> &left)
   {
     const std::vector<int64_t> right = right_of(tensor, left);
-    std::vector<Block> blocks = blocks_of(tensor, left, right);
-    std::vector<std::vector<int64_t>> left_keys;
-    std::vector<std::vector<int64_t>> right_keys;
-    std::vector<Sector> bond_sectors;
-    std::vector<at::Tensor> first_blocks;
-    std::vector<at::Tensor> second_blocks;
-    std::vector<int64_t> kept;
-    for (Block &block : blocks)
+    std::vector<Group> groups = grouped(tensor, left, right);
+    std::vector<at::Tensor> firsts;
+    std::vector<at::Tensor> seconds;
+    for (Group &group : groups)
     {
-      auto [q, r] = at::linalg_qr(block.matrix, "reduced");
-      std::vector<int64_t> q_shape = block.left_shape;
-      q_shape.push_back(q.size(1));
-      std::vector<int64_t> r_shape{r.size(0)};
-      r_shape.insert(r_shape.end(), block.right_shape.begin(), block.right_shape.end());
-      left_keys.push_back(block.left_key);
-      right_keys.push_back(block.right_key);
-      bond_sectors.push_back(block.bond);
-      first_blocks.push_back(q.reshape(q_shape));
-      second_blocks.push_back(r.reshape(r_shape));
-      kept.push_back(q.size(1));
+      auto [q, r] = at::linalg_qr(group.u, "reduced");
+      group.kept = q.size(1);
+      firsts.push_back(std::move(q));
+      seconds.push_back(std::move(r));
     }
-    return assemble(tensor, left, right, left_keys, right_keys, bond_sectors, first_blocks, second_blocks, kept);
+    const std::vector<int64_t> order = ordered_groups(groups);
+    return assembled(tensor, left, right, order, groups, firsts, seconds);
   }
 
   Decomposition rq(const Tensor &tensor, const std::vector<int64_t> &left)
   {
     const std::vector<int64_t> right = right_of(tensor, left);
-    std::vector<Block> blocks = blocks_of(tensor, left, right);
-    std::vector<std::vector<int64_t>> left_keys;
-    std::vector<std::vector<int64_t>> right_keys;
-    std::vector<Sector> bond_sectors;
-    std::vector<at::Tensor> first_blocks;
-    std::vector<at::Tensor> second_blocks;
-    std::vector<int64_t> kept;
-    for (Block &block : blocks)
+    std::vector<Group> groups = grouped(tensor, left, right);
+    std::vector<at::Tensor> firsts;
+    std::vector<at::Tensor> seconds;
+    for (Group &group : groups)
     {
-      // The RQ of a matrix is the QR of its transpose, turned back around.
-      auto [q, r] = at::linalg_qr(block.matrix.transpose(0, 1), "reduced");
-      at::Tensor first = r.transpose(0, 1);
-      at::Tensor second = q.transpose(0, 1);
-      std::vector<int64_t> first_shape = block.left_shape;
-      first_shape.push_back(first.size(1));
-      std::vector<int64_t> second_shape{second.size(0)};
-      second_shape.insert(second_shape.end(), block.right_shape.begin(), block.right_shape.end());
-      left_keys.push_back(block.left_key);
-      right_keys.push_back(block.right_key);
-      bond_sectors.push_back(block.bond);
-      first_blocks.push_back(first.reshape(first_shape));
-      second_blocks.push_back(second.reshape(second_shape));
-      kept.push_back(second.size(0));
+      auto [q, r] = at::linalg_qr(group.u.transpose(0, 1), "reduced");
+      group.kept = q.size(1);
+      firsts.push_back(r.transpose(0, 1));
+      seconds.push_back(q.transpose(0, 1));
     }
-    return assemble(tensor, left, right, left_keys, right_keys, bond_sectors, first_blocks, second_blocks, kept);
+    const std::vector<int64_t> order = ordered_groups(groups);
+    return assembled(tensor, left, right, order, groups, firsts, seconds);
   }
 
 } // namespace sym::flat
