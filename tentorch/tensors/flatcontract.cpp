@@ -289,11 +289,13 @@ namespace sym::flat
         std::vector<Step> steps;
         std::vector<int64_t> scratch;
         std::vector<int64_t> output_key;
+        int64_t output_index = 0;
         std::vector<int64_t> output_order;
       };
       std::vector<Run> runs;
       std::vector<std::vector<int64_t>> output_keys;
       std::vector<std::vector<int64_t>> output_shape;
+      std::vector<int64_t> order;
       std::vector<Leg> output_legs;
       std::vector<bool> output_above;
       int64_t scratch_total = 0;
@@ -438,6 +440,93 @@ namespace sym::flat
       return cache;
     }
 
+    // The order the operands are folded in: the one that makes the sum of the intermediate products
+    // smallest, found exactly up to ten operands and greedily beyond.
+    std::vector<int64_t> fold_order(const std::vector<Tensor> &operands,
+                                    const std::vector<std::vector<std::string>> &labels)
+    {
+      const int64_t count = static_cast<int64_t>(operands.size());
+      std::vector<int64_t> order{0};
+      if (count <= 10)
+      {
+        // The size of a partial product: the legs of the operands already folded that a label of
+        // an operand still to come keeps.
+        std::map<std::string, int64_t> size;
+        for (size_t one = 0; one < operands.size(); ++one)
+          for (size_t leg = 0; leg < operands.at(one).legs.size(); ++leg)
+          {
+            const std::string &label = labels.at(one).at(leg);
+            if (size.count(label) != 0) continue;
+            int64_t total = 0;
+            for (int64_t block = 0; block < operands.at(one).legs.at(leg).nblocks(); ++block)
+              total += operands.at(one).legs.at(leg).multiplicity(block);
+            size.emplace(label, total);
+          }
+        std::vector<std::vector<std::string>> live(static_cast<size_t>(1) << count);
+        // live[mask] = the labels the product of the operands in `mask` still carries.
+        live.at(1) = labels.at(0);
+        for (int64_t mask = 1; mask < (int64_t(1) << count); ++mask)
+        {
+          if (mask == 1) continue;
+          if ((mask & 1) == 0) continue;
+          for (int64_t bit = 1; bit < count; ++bit)
+            if (mask & (int64_t(1) << bit))
+            {
+              std::vector<std::string> before = live.at(mask ^ (int64_t(1) << bit));
+              const std::vector<std::string> &added = labels.at(static_cast<size_t>(bit));
+              std::vector<std::string> after;
+              for (const std::string &label : before)
+                if (std::find(added.begin(), added.end(), label) == added.end()) after.push_back(label);
+              for (const std::string &label : added)
+                if (std::find(before.begin(), before.end(), label) == before.end()) after.push_back(label);
+              live.at(mask) = std::move(after);
+              break;
+            }
+        }
+        const auto cost = [&](const std::vector<std::string> &live_labels)
+        {
+          double product = 1.0;
+          for (const std::string &label : live_labels) product *= static_cast<double>(size.at(label));
+          return product;
+        };
+        const int64_t full = (int64_t(1) << count) - 1;
+        std::vector<double> best(static_cast<size_t>(full) + 1, std::numeric_limits<double>::infinity());
+        std::vector<int64_t> last(static_cast<size_t>(full) + 1, -1);
+        best.at(1) = 0.0;
+        for (int64_t mask = 3; mask <= full; ++mask)
+        {
+          if ((mask & 1) == 0) continue;
+          for (int64_t bit = 1; bit < count; ++bit)
+          {
+            if ((mask & (int64_t(1) << bit)) == 0) continue;
+            const int64_t rest = mask ^ (int64_t(1) << bit);
+            if (best.at(static_cast<size_t>(rest)) == std::numeric_limits<double>::infinity()) continue;
+            const double candidate = best.at(static_cast<size_t>(rest)) + cost(live.at(static_cast<size_t>(mask)));
+            if (candidate < best.at(static_cast<size_t>(mask)))
+            {
+              best.at(static_cast<size_t>(mask)) = candidate;
+              last.at(static_cast<size_t>(mask)) = bit;
+            }
+          }
+        }
+        order.clear();
+        for (int64_t mask = full; mask != 1;)
+        {
+          const int64_t bit = last.at(static_cast<size_t>(mask));
+          if (bit < 0) throw std::logic_error("the fold order left no step to take");
+          order.push_back(bit);
+          mask ^= int64_t(1) << bit;
+        }
+        order.push_back(0);
+        std::reverse(order.begin(), order.end());
+        return order;
+      }
+      // Too many operands for every subset: fold them in the order the equation writes them.
+      order.clear();
+      for (int64_t at = 0; at < count; ++at) order.push_back(at);
+      return order;
+    }
+
     // The configurations of blocks and the steps their fold takes.
     Plan build(const Spec &spec, const std::vector<Tensor> &operands)
     {
@@ -534,19 +623,25 @@ namespace sym::flat
           shape.push_back(plan.output_legs.at(at).multiplicity(key.at(at)));
         plan.output_shape.push_back(shape);
       }
+      const std::vector<int64_t> order = fold_order(operands, spec.labels);
+      plan.order = order;
       int64_t scratch = 0;
       for (const std::vector<int64_t> &state : configurations)
       {
         Plan::Run run;
         run.blocks = state;
-        // The fold: the first block, then every other one against the accumulator's labels.
-        std::vector<std::string> labels = spec.labels.front();
+        // The fold: the first block of the order, then every other one against the accumulator's
+        // labels.
+        const int64_t first_operand = order.front();
+        std::vector<std::string> labels = spec.labels.at(first_operand);
         std::vector<int64_t> shape;
-        for (size_t at = 0; at < spec.labels.front().size(); ++at)
-          shape.push_back(operands.front().legs.at(at)
-                            .multiplicity(plan.keys.front().at(static_cast<size_t>(state.front())).at(at)));
-        for (size_t one = 1; one < operands.size(); ++one)
+        for (size_t at = 0; at < spec.labels.at(first_operand).size(); ++at)
+          shape.push_back(operands.at(first_operand).legs.at(at)
+                            .multiplicity(plan.keys.at(first_operand)
+                                            .at(static_cast<size_t>(state.at(first_operand))).at(at)));
+        for (size_t step_at = 1; step_at < order.size(); ++step_at)
         {
+          const int64_t one = order.at(step_at);
           std::vector<int64_t> right_shape;
           for (size_t leg = 0; leg < spec.labels.at(one).size(); ++leg)
             right_shape.push_back(operands.at(one).legs.at(leg)
@@ -579,7 +674,12 @@ namespace sym::flat
                                      ? sector : operands.at(op).cat->dual(sector);
             wanted.push_back(block_of(plan.output_legs.at(at), stored));
           }
-          if (wanted == key) { run.output_key = key; break; }
+          if (wanted == key)
+          {
+            run.output_key = key;
+            run.output_index = index;
+            break;
+          }
         }
         int64_t total = 0;
         for (const Step &step : run.steps) total += step.out_total;
@@ -626,33 +726,30 @@ namespace sym::flat
     for (size_t at = 0; at < plan.output_keys.size(); ++at)
       out.blocks.at(plan.output_keys.at(at)) = at::zeros(
         plan.output_shape.at(at), at::TensorOptions().dtype(at::kComplexDouble));
+    // The data of every operand by the block order the plan uses: the map order, resolved once.
+    std::vector<std::vector<const c10::complex<double> *>> pointers(operands.size());
+    for (size_t one = 0; one < operands.size(); ++one)
+    {
+      if (operands.at(one).blocks.size() != plan.keys.at(one).size())
+        throw std::logic_error("the cached plan does not match the blocks of an operand");
+      for (const auto &[key, block] : operands.at(one).blocks)
+        pointers.at(one).push_back(block.data_ptr<c10::complex<double>>());
+    }
     std::vector<c10::complex<double>> scratch(static_cast<size_t>(plan.scratch_total));
     for (const Plan::Run &run : plan.runs)
     {
-      const c10::complex<double> *left_data = nullptr;
-      for (size_t one = 0; one < operands.size(); ++one)
-      {
-        const std::vector<int64_t> &block_key = plan.keys.at(one).at(static_cast<size_t>(run.blocks.at(one)));
-        const at::Tensor &data = operands.at(one).blocks.at(block_key);
-        if (one == 0)
-        {
-          // The first block is the accumulator; copy it to the scratch of the first step.
-          left_data = data.data_ptr<c10::complex<double>>();
-        }
-      }
-      const c10::complex<double> *accumulator = nullptr;
-      int64_t accumulator_at = -1;
+      const c10::complex<double> *left_data = pointers.at(static_cast<size_t>(plan.order.front()))
+                                                .at(static_cast<size_t>(run.blocks.at(static_cast<size_t>(plan.order.front()))));
       for (size_t step_at = 0; step_at < run.steps.size(); ++step_at)
       {
         const Step &step = run.steps.at(step_at);
-        const at::Tensor &right = operands.at(step_at + 1).blocks.at(
-          plan.keys.at(step_at + 1).at(static_cast<size_t>(run.blocks.at(step_at + 1))));
-        const c10::complex<double> *right_data = right.data_ptr<c10::complex<double>>();
+        const int64_t right_operand = plan.order.at(step_at + 1);
+        const c10::complex<double> *right_data =
+          pointers.at(static_cast<size_t>(right_operand))
+            .at(static_cast<size_t>(run.blocks.at(static_cast<size_t>(right_operand))));
         c10::complex<double> *target = scratch.data() + run.scratch.at(step_at);
         run_step(step, step_at == 0 ? left_data : scratch.data() + run.scratch.at(step_at - 1),
                  right_data, target);
-        accumulator = target;
-        accumulator_at = run.scratch.at(step_at);
       }
       // The result, permuted to the output order.
       const Step &last = run.steps.back();
@@ -661,8 +758,8 @@ namespace sym::flat
       // The axes of the last step are the labels' order; the output order selects them.
       std::vector<int64_t> shape = last.out_shape;
       std::vector<int64_t> strides = strides_of_shape(shape);
-      std::vector<int64_t> output_strides = strides_of_shape(plan.output_shape.at(0));
-      (void)accumulator_at;
+      std::vector<int64_t> output_strides =
+        strides_of_shape(plan.output_shape.at(static_cast<size_t>(run.output_index)));
       std::array<int64_t, 8> index{};
       const int64_t total = last.out_total;
       for (int64_t at = 0; at < total; ++at)
@@ -675,7 +772,7 @@ namespace sym::flat
           source += value * strides.at(static_cast<size_t>(run.output_order.at(leg)));
           destination += value * output_strides.at(leg);
         }
-        target[destination] += accumulator[source];
+        target[destination] += scratch.data()[run.scratch.at(run.steps.size() - 1) + source];
         for (size_t leg = run.output_order.size(); leg-- > 0;)
         {
           if (++index.at(leg) < shape.at(run.output_order.at(leg))) break;
@@ -684,6 +781,22 @@ namespace sym::flat
       }
     }
     return out;
+  }
+
+  std::tuple<int64_t, int64_t, int64_t> plan_stats(const std::string &spec,
+                                                  const std::vector<Tensor> &operands)
+  {
+    const Spec parsed = parse(spec, operands);
+    const Plan plan = build(parsed, operands);
+    int64_t out_total = 0;
+    int64_t sum_total = 0;
+    for (const Plan::Run &run : plan.runs)
+      for (const Step &step : run.steps)
+      {
+        out_total += step.out_total;
+        sum_total += step.sum_total;
+      }
+    return {static_cast<int64_t>(plan.runs.size()), out_total, sum_total};
   }
 
 } // namespace sym::flat

@@ -4,6 +4,7 @@
 
 #include <cstdint>
 #include <string>
+#include <tuple>
 #include <vector>
 
 #include "flatengine.h"
@@ -51,5 +52,9 @@ namespace sym::flat
    * appears in more than two operands, or a pair of summed legs is not dual.
    */
   Tensor einsum(const std::string &spec, const std::vector<Tensor> &operands);
+
+  /// The number of configurations of an equation, and the entries its steps read and write.
+  std::tuple<int64_t, int64_t, int64_t> plan_stats(const std::string &spec,
+                                                  const std::vector<Tensor> &operands);
 
 } // namespace sym::flat

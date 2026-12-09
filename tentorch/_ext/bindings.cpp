@@ -472,6 +472,7 @@ PYBIND11_MODULE(TORCH_EXTENSION_NAME, m)
   m.def("flat_contract", &sym::flat::contract, py::arg("left"), py::arg("right"),
         py::arg("left_legs"), py::arg("right_legs"));
   m.def("flat_einsum", &sym::flat::einsum, py::arg("spec"), py::arg("operands"));
+  m.def("flat_plan_stats", &sym::flat::plan_stats, py::arg("spec"), py::arg("operands"));
   m.def("flat_conj", &sym::flat::conj);
   m.def("flat_scale", [](const sym::flat::Tensor &tensor, const std::complex<double> scale)
   { return tensor * scale; });
