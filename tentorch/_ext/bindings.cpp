@@ -19,6 +19,8 @@
 #include "../symmetry/cat/su2/su2.h"
 #include "../symmetry/cat/su3/su3.h"
 #include "../symmetry/tree/tree.h"
+#include "../tensors/flatengine.h"
+#include "../tensors/perleg.h"
 #include "../tensors/tensor.h"
 
 namespace pybind11
@@ -452,6 +454,43 @@ namespace sym
 PYBIND11_MODULE(TORCH_EXTENSION_NAME, m)
 {
   m.def("clear_caches", &sym::clear_caches, "drop every table and cache the engine keeps");
+  m.def("perleg_action_seconds", &sym::perleg_action_seconds, py::arg("left"), py::arg("site"),
+        py::arg("follow"), py::arg("right"), py::arg("vector"), py::arg("repeats") = 3);
+  py::class_<sym::flat::Tensor>(m, "FlatTensor")
+      .def_readonly("legs", &sym::flat::Tensor::legs)
+      .def_readonly("qtotal", &sym::flat::Tensor::qtotal)
+      .def("nlegs", &sym::flat::Tensor::nlegs);
+  m.def("flat_random", &sym::flat::random, py::arg("cat"), py::arg("legs"), py::arg("qtotal"),
+        py::arg("seed") = 0);
+  m.def("flat_permute", &sym::flat::permute, py::arg("tensor"), py::arg("order"));
+  m.def("flat_norm", &sym::flat::norm);
+  m.def("flat_inner", &sym::flat::inner);
+  m.def("flat_flatten", &sym::flat::flatten);
+  m.def("flat_conj", &sym::flat::conj);
+  m.def("flat_scale", [](const sym::flat::Tensor &tensor, const std::complex<double> scale)
+  { return tensor * scale; });
+  m.def("flat_add", [](const sym::flat::Tensor &left, const sym::flat::Tensor &right)
+  {
+    sym::flat::Tensor out = left;
+    out += right;
+    return out;
+  });
+  m.def("flat_sector_blocks", [](const sym::flat::Tensor &tensor)
+  {
+    py::dict out;
+    for (const auto &[key, block] : tensor.blocks)
+    {
+      py::list sectors;
+      for (const sym::Sector &sector : tensor.sectors_of(key))
+      {
+        py::list one;
+        for (const int64_t value : sector) one.append(value);
+        sectors.append(py::tuple(one));
+      }
+      out[py::tuple(sectors)] = block;
+    }
+    return out;
+  });
 
   sym::bind_group(m);
   sym::bind_tree(m);
