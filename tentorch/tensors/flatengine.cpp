@@ -218,16 +218,16 @@ namespace sym::flat
     return total;
   }
 
-  double inner(const Tensor &left, const Tensor &right)
+  std::complex<double> inner(const Tensor &left, const Tensor &right)
   {
-    double total = 0.0;
+    c10::complex<double> total{0.0, 0.0};
     for (const auto &[key, block] : left.blocks)
     {
       const auto found = right.blocks.find(key);
       if (found == right.blocks.end()) continue;
-      total += (block.conj() * found->second).sum().item<double>();
+      total += (block.conj() * found->second).sum().item<c10::complex<double>>();
     }
-    return total;
+    return std::complex<double>(total.real(), total.imag());
   }
 
   Tensor conj(const Tensor &tensor)

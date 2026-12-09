@@ -54,7 +54,7 @@ class DMRG:
         '''The environment of the cut `at`, from the one at `at + 1`.'''
         ket = self.state.tensors[at]
         site = self.operator.tensors[at]
-        return _engine.flat_einsum('bVK,eqb,KPk,WQpV->ewK',
+        return _engine.flat_einsum('bVK,kPK,eqb,WQpV->eWk',
                                    [right, _engine.flat_conj(ket), ket, site])
 
     def cache_environments(self) -> None:
@@ -69,7 +69,7 @@ class DMRG:
     def action(self, vector):
         '''The Hamiltonian of the window applied to a two site tensor.'''
         at = self.center
-        return _engine.flat_einsum('EIa,IPqj,jRsk,Fkb,AQbs->EPfr',
+        return _engine.flat_einsum('EIa,IPqj,jRsk,Fkb,AQsb->EPRf',
                                    [self.left[at], self.operator.tensors[at],
                                     self.operator.tensors[at + 1], self.right[at + 2], vector])
 
@@ -82,7 +82,10 @@ class DMRG:
         factor = 2 if direction == 'right' else 1
         left, values, right = _engine.flat_svd(vector, [0, 1], self.max_bond_dim, self.svd_tol,
                                                factor)
-        self.state.tensors[at], self.state.tensors[at + 1] = left, right
+        # The split leaves the bond first; a site reads (bond, physical, bond), so the two factors
+        # are read that way: the new bond goes below on the left factor and below on the right one.
+        self.state.tensors[at] = _engine.flat_layout(left, [0, 1], [2])
+        self.state.tensors[at + 1] = _engine.flat_layout(right, [0, 1], [2])
         self.state.center = at + 1 if direction == 'right' else at
         self.state.normalize()
         kept = float((values.abs() ** 2).sum())

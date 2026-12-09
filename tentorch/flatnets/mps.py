@@ -107,7 +107,7 @@ class MPS:
             raise IndexError(f'index {at} has no site to its right in a chain of {self.L} sites')
         factor, rest = _engine.flat_qr(self.tensors[at], [0, 1])
         self.tensors[at] = factor
-        joined = _engine.flat_contract(rest, self.tensors[at + 1], [0], [0])
+        joined = _engine.flat_contract(rest, self.tensors[at + 1], [1], [0])
         self.tensors[at + 1] = _engine.flat_layout(joined, [0, 1], [2])
         self.center = at + 1
 
@@ -154,7 +154,7 @@ class MPS:
         '''
         left = identity(self.cat, self.tensors[0].legs[0], operator.tensors[0].legs[0])
         for at, tensor in enumerate(self.tensors):
-            left = _engine.flat_einsum('AIe,ePb,aqB,IPqJ->BJf',
+            left = _engine.flat_einsum('AIe,ePk,aqB,IqPJ->Bjk',
                                        [left, tensor, _engine.flat_conj(tensor),
                                         operator.tensors[at]])
         right = identity(self.cat, self.tensors[-1].legs[2], operator.tensors[-1].legs[3])

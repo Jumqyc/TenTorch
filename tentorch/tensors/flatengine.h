@@ -108,7 +108,7 @@ namespace sym::flat
   double norm(const Tensor &tensor);
 
   /// `sum conj(left) * right` over the blocks both hold; the legs must be the same ones.
-  double inner(const Tensor &left, const Tensor &right);
+  std::complex<double> inner(const Tensor &left, const Tensor &right);
 
   /// The conjugate of the tensor: the sides turn over, the charge turns over, the entries conjugate.
   Tensor conj(const Tensor &tensor);
