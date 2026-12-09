@@ -29,21 +29,29 @@ Known problems, each with the evidence that found it.
    basis, which is why the sweeps are scale invariant; a caller that wants physical site tensors
    has to divide the weights out itself.
 
-4. The n-way contraction was measured and it is slower than the pairwise fold.
-   A prototype contracted every combination of operand blocks in one dense call per combination,
-   with no intermediate tensor, and was checked against the fold on the whole suite (both routes
-   green).  Measured on the u1 Heisenberg sweep (CPU, one thread): the 5-operand action at bond 32
-   costs 1.9 ms on the fold, 5.2 ms through the n-way with a library einsum per configuration, and
-   85 ms with a hand contraction; at L=16 the n-way is 2.3x faster on the first sweep (0.17 s
-   against 0.39 s) and several times slower from the second on.  The prototype was removed after
-   the measurement; the numbers stay here so the route is not re-added blind.
+4. The n-way contraction and the per-leg storage were both measured and are slower than the fold.
+   An n-way prototype contracted every combination of operand blocks in one dense call per
+   combination, with no intermediate tensor, and was checked against the fold on the whole suite
+   (both routes green).  Measured on the u1 Heisenberg sweep (CPU, one thread): the 5-operand action
+   at bond 32 costs 1.9 ms on the fold, 5.2 ms through the n-way with a library einsum per
+   configuration, and 85 ms with a hand contraction; at L=16 the n-way is 2.3x faster on the first
+   sweep (0.17 s against 0.39 s) and several times slower from the second on.  The prototype was
+   removed after the measurement.
+   A second prototype stored the blocks per leg sector instead (one dense block per leg block, no
+   fused side, a batched einsum per group of equal shapes).  It matched the fold on the norm to
+   machine precision and cost 4.2 ms against 5.1 ms at L=16/bond 32 and 13.8 ms against 14.9 ms at
+   L=32/bond 64 for one action, a factor of 1.1-1.2.  Both prototypes were removed after the
+   measurements; the numbers stay here so the routes are not re-added blind.
    The reason is the fused block: a block is one matrix over tree x multiplicity, so the fold
-   aggregates every tree into one BLAS call, while the n-way must enumerate the trees, and the
-   product of the slices is large once a bond carries ten multiplets.  The arithmetic floor of the
-   action is about 1.4e6 flops, so the fold at 1.9 ms is within a factor of two of what the
-   multiplication itself costs, and the layout is not the dominant term at this size.  Storing the
-   blocks per leg sector (uncompressed components, no fused side) would remove the tree enumeration
-   but loses the non-abelian compression and was not faster in the measured proxy.
+   aggregates every tree into one BLAS call, while an n-way pass must enumerate the trees, and
+   unfusing the block forgoes the aggregation as well.  The multiplicities differ per sector, so a
+   shape group of the per-leg form holds almost one configuration and the batching does not pay;
+   and the arithmetic of one action is only about 1e6-1e7 flops, efficient only while it stays in
+   big block products.  A per-leg storage trades the relabelling for per-block dispatch and loses.
+   The relabelling itself is the worth-while target: measured at L=32/bond 64 it is 87% of the
+   sweep (planning 42%, applying 38%) while the block products are 1%.  The plan is a per-side tree
+   transition matrix computed once from the vertices, applied as a small matmul, with a fold-only
+   route for cut turns and a prepared einsum that lays the fixed operands out once per window.
 
 5. The theory notes still describe the fusion-category picture.
    `doc/tensor.tex` develops $F$, $R$, the pentagon, the Fibonacci category and the anyon chain.
