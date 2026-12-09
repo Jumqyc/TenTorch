@@ -15,7 +15,7 @@ def _product(cat, physical, spins):
     '''
     The product state of one spin per site.
     Args:
-      cat: the category of the state.
+      cat: the group of the state.
       physical: the physical leg of one site.
       spins: the spin of every site, +1 or -1.
     Returns:

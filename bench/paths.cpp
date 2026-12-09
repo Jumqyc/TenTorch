@@ -14,7 +14,7 @@
 using namespace sym;
 
 // A leg of `multiplets` copies of the doublet, the bond of a matrix product state.
-static Leg bond(const std::shared_ptr<const FusionCategory> &cat, int64_t multiplets)
+static Leg bond(const std::shared_ptr<const Group> &cat, int64_t multiplets)
 {
   return Leg::from_blocks(cat, {{{0}, multiplets / 2}, {{2}, multiplets}}).first;
 }

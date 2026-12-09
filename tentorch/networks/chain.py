@@ -7,15 +7,15 @@ bond is the window's bond plus two copies of the trivial charge, one for the par
 window has not reached and one for the part behind it.
 '''
 from tentorch._ext import Leg, Tensor, svd
-from tentorch.symmetry import FusionCategory
+from tentorch.symmetry import Group
 from tentorch.tensors.tree import entered, rows
 
 
-def _entries(cat: FusionCategory, tensor: Tensor) -> dict:
+def _entries(cat: Group, tensor: Tensor) -> dict:
     '''
     Every entry of a tensor, keyed by the sectors and the copies of both sides.
     Args:
-      cat: the category.
+      cat: the group.
       tensor: the tensor.
     Returns:
       A map from `((codomain sectors), (codomain copies), (domain sectors), (domain copies))` to
@@ -31,11 +31,11 @@ def _entries(cat: FusionCategory, tensor: Tensor) -> dict:
     return table
 
 
-def _bond(cat: FusionCategory, window: Leg) -> tuple[Leg, int, int]:
+def _bond(cat: Group, window: Leg) -> tuple[Leg, int, int]:
     '''
     The chain bond: the window's channels, then one copy of the trivial charge before and after it.
     Args:
-      cat: the category.
+      cat: the group.
       window: the bond of the window.
     Returns:
       The bond, the copy that stands before the window, and the copy that stands behind it.
@@ -53,12 +53,12 @@ def _bond(cat: FusionCategory, window: Leg) -> tuple[Leg, int, int]:
     return Leg(cat, sectors, tuple(copies)), copies[at] - 2, copies[at] - 1
 
 
-def chain_of_window(cat: FusionCategory, physical: Leg, window: Tensor,
+def chain_of_window(cat: Group, physical: Leg, window: Tensor,
                     length: int) -> list[Tensor]:
     '''
     The site tensors of the chain that places a two site window on every bond.
     Args:
-      cat: the category.
+      cat: the group.
       physical: the physical leg of one site.
       window: the operator over the codomain (out) and the domain (in) of two sites, of trivial
         charge.
@@ -74,12 +74,12 @@ def chain_of_window(cat: FusionCategory, physical: Leg, window: Tensor,
         raise ValueError(f'a window of two sites has four legs, not {window.nlegs()}')
     if length < 2:
         raise ValueError(f'a chain that carries a window needs two sites, not {length}')
-    folded = window.transpose([0, 2], [1, 3])
+    folded = window.layout([0, 2], [1, 3])
     left, values, right = svd(folded, [0, 1], absorb = 2)
     # left: (out | in, bond); right: (bond | out, in)
     window_bond = left.domain[0]
-    first = _entries(cat, left.transpose([0], [1, 2]))
-    second = _entries(cat, right.transpose([0, 1], [2]))
+    first = _entries(cat, left.layout([0], [1, 2]))
+    second = _entries(cat, right.layout([0, 1], [2]))
     bond, before, after = _bond(cat, window_bond)
     trivial = cat.trivial()
     plain = Leg.trivial(1, cat)

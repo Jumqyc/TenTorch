@@ -34,28 +34,27 @@ Measured on this box (WSL, RTX 4060 present but unused here, single threaded BLA
 `--seconds 0.2`, `-O2`. Treat them as relative: run to run the same case moves by about ±10%, so
 compare two implementations inside one run, never across runs.
 
-`symbols`, warm cache:
+`symbols`, warm cache (measured before the group-level refactor; the associator is now derived from
+the vertices, so its time is the construction of the clear cache plus the lookups that follow):
 
 | Call | µs |
 | --- | --- |
-| SU(2) `F(half, half, half -> 0)` / `-> one` | 0.029 / 0.035 |
-| SU(2) `R(half, half)` | 0.015 |
+| SU(2) `associator(half, half, half -> 0)` / `-> one` | 0.029 / 0.035 |
 | SU(2) `CG(half, half -> 0, copy 0)` | 0.024 |
-| SU(3) `F(8, 8, 8 -> 1)` / `-> 8` | 0.043 / 0.040 |
-| SU(3) `R(8, 8)` | 0.023 |
+| SU(3) `associator(8, 8, 8 -> 1)` / `-> 8` | 0.043 / 0.040 |
 | SU(3) `CG(8, 8 -> 0, copy 0)` | 0.056 |
 | SU(3) `n_symbol((6, 6), (1, 1), (0, 0))` | 0.039 |
 | SU(3) `outcomes((6, 6), (6, 6))` | 0.023 |
 
 `tensor_ops`, six half legs in one block:
 
-| Move | µs |
+| Reading | µs |
 | --- | --- |
-| `place(1,0,2,3,4,5)` / `place(0,1,3,2,4,5)`, one exchange | 2.66 / 2.40 |
-| `place(1,2,3,4,5,0)` / `place(3,4,5,0,1,2)`, a cyclic shift | 4.58 / 8.56 |
-| `place({1..5}, {0})` / `place({0..4}, {5})`, one leg crosses | 5.04 / 2.35 |
-| `place(0,1,2)`, three legs cross | 6.28 |
-| `multi place(1,0,2)` / `multi place(2,1,0)` | 1.71 / 2.49 |
+| `layout(1,0,2,3,4,5)` / `layout(0,1,3,2,4,5)`, one exchange | 2.66 / 2.40 |
+| `layout(1,2,3,4,5,0)` / `layout(3,4,5,0,1,2)`, a cyclic shift | 4.58 / 8.56 |
+| `layout({1..5}, {0})` / `layout({0..4}, {5})`, one leg crosses | 5.04 / 2.35 |
+| `layout({0,1,2})`, three legs cross | 6.28 |
+| `multi layout(1,0,2)` / `multi layout(2,1,0)` | 1.71 / 2.49 |
 
 An exchange costs about 1 µs and a fold about 2 µs, which is what the rows above are: 1 exchange;
 5 and 9 exchanges for the cyclic shifts; 5 exchanges and a fold, and a fold alone, for the two
@@ -82,14 +81,18 @@ based reference, 0 differ; the multiplicity sums agree (`(6,6) × (6,6)`: 85 out
 Σ m·d = 117649, 643 µs). A cold `n_symbol` is 10–41 µs, and building a fresh `Tensor` is 178 µs —
 both are why a first sweep costs more than the ones after it.
 
-`bench_dmrg.py`, u1, two site DMRG, `n_iter = 5`, CPU:
+`bench_dmrg.py`, u1, two site DMRG, `n_iter = 5`, CPU (the CPU rows were measured before the
+group-level refactor and have not been re-measured; run the script to refresh them):
 
 | Chain | bonds | CPU (s), five sweeps | GPU (s) |
 | --- | --- | --- | --- |
 | L=16, bond 32 | 32 | 0.30 / 0.32 / 0.28 / 0.23 / 0.23 | 2.90 / 2.63 / 2.39 |
 | L=32, bond 64 | 64 | 1.42 / 2.17 / 2.49 / 1.97 / 1.67 | 11.16 / 13.15 / 9.47 |
 
-The CPU rows are 0.6–0.9× what the same runs cost before the carrying chain was reworked
+The CPU rows below are from the engine before the group-level refactor; the same runs measure about
+0.45 s per sweep at L=16/bond 32 on this box with the current engine, and `bench_dmrg.py` prints
+the numbers of the build it is run against. They are 0.6–0.9× what the same runs cost before the
+carrying chain was reworked
 (0.46/0.46/0.39/0.31/0.35 and 2.42/3.21/3.11/2.18/2.15): the chain now keys each block plan by an
 interned leg structure instead of a rebuilt vector, reuses its intermediate buffers, and reads a
 block's shape from the plan rather than from the layout, so a sweep spends a third less time
@@ -103,6 +106,9 @@ slower at L=32.
 
 ## Where a sweep goes
 
+Measured on the engine before the group-level refactor; the same accounting is expected to hold, but
+re-run the profile before quoting it.
+
 L=32/bond 64, u1, CPU, from the third sweep on, when the bond has stopped growing and the run is in
 its steady state (2.1 s per sweep). The counts come from tallying the engine, the per-operation
 costs from timing each operation on its own:
@@ -114,9 +120,9 @@ costs from timing each operation on its own:
 | The block by block `matmul` | 8.9 k | ≈2 µs | 0.02 s |
 | Everything else: the SVD, the Krylov vector work, Python | | | 0.8 s |
 
-The first two rows are one act seen at two moments: a leg move is planned as a list of strided runs
+The first two rows are one act seen at two moments: a reading is planned as a list of strided runs
 and then executed by walking that list, so the same 114 M runs are written once and read once. That
-is 1.3 s of the 2.1 s. The symbols are not the cost: `F` is 30 ns, `R` 20 ns, `outcomes` 100 ns, and
+is 1.3 s of the 2.1 s. The symbols are not the cost: the associator is 30 ns, `outcomes` 100 ns, and
 3.7 M calls of them sit inside the 0.92 s of planning. Neither is the arithmetic: 8.9 k matmuls of a
 few hundred entries are 1% of the sweep. A run costs 1.06 ns while the list stays in cache and 3.5 ns
 on real blocks, so the second row is a cache miss count as much as a multiply count.
@@ -134,10 +140,10 @@ Three ways to spend less, in the order they pay:
   already builds one for the device (`matrix_of`) and the CPU takes the run list instead. A gemv
   would trade 3.5 ns per term for about 0.5, and a chain composes into one matrix, at the price of a
   denser map.
-- **Skip the symbols where they are the identity.** For u1 and the other abelian groups `F` and `R`
-  are exactly 1, so a leg move only permutes the entries: fill a block with distinct values, move a
-  leg, and the multiset of entries comes back unchanged, coefficient 1, even with multiplicity 3 —
-  while su2 mixes them. That would remove most of the 62% for the categories the driver uses, but it
+- **Skip the symbols where they are the identity.** For u1 and the other abelian groups the
+  associator is exactly 1, so a reading only permutes the entries: fill a block with distinct values,
+  read it another way, and the multiset of entries comes back unchanged, coefficient 1, even with
+  multiplicity 3 — while su2 mixes them. That would remove most of the 62% for the categories the driver uses, but it
   teaches `place` which category it is holding, which is the abstraction the engine is built on. It
   is not done.
 

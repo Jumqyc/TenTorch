@@ -1,15 +1,15 @@
 // The SU(2) group, with its sectors labelled by twice the spin.
 #pragma once
 
-#include "../group.h"
+#include "../cat.h"
 #include "su2_cg.h"
 
 namespace sym {
 
 /**
  * @brief SU(2) in the basis of twice the spin.
- * @details Every fusion has multiplicity one, so the associator is the $6j$ symbol and the braiding
- * is the phase $(-1)^{j_1 + j_2 - J}$; both fall out of the Clebsch-Gordan tensor of the group layer.
+ * @details Every fusion has multiplicity one, so the associator is the $6j$ symbol, and the whole
+ * coupling scheme falls out of the Clebsch-Gordan tensors of the group layer.
  */
 class SU2Symmetry : public Group {
  public:

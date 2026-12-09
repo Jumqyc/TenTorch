@@ -9,7 +9,7 @@
 #include <utility>
 #include <vector>
 
-#include "../group.h"
+#include "../cat.h"
 
 namespace sym::su3 {
 

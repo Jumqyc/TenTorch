@@ -13,22 +13,21 @@ namespace sym
   namespace
   {
     // The charge the legs up to `last` couple to, the trivial charge before the first.
-    Sector chain_at(const FusionCategory &category, const FusionTree &tree, int64_t last)
+    Sector chain_at(const Group &group, const FusionTree &tree, int64_t last)
     {
-      if (last < 0) return category.trivial();
+      if (last < 0) return group.trivial();
       if (last + 1 == tree.size()) return tree.coupled;
       if (last == 0) return tree.sectors.at(0);
       return tree.inner.at(static_cast<size_t>(last - 1));
     }
   } // namespace
 
-  Regrouping exchange_regrouping(const std::shared_ptr<const FusionCategory> &cat,
+  Regrouping exchange_regrouping(const std::shared_ptr<const Group> &cat,
                                  const std::vector<Leg> &codomain,
                                  const std::vector<Leg> &domain,
                                  const BlockKey &key,
                                  const Sector &qtotal,
                                  int64_t p,
-                                 int64_t exponent,
                                  const LayoutSource &layouts)
   {
     const int64_t count = static_cast<int64_t>(codomain.size());
@@ -90,7 +89,7 @@ namespace sym
     for (int64_t at = 0; at < static_cast<int64_t>(target.trees.size()); ++at)
       partners[signature(target.trees.at(static_cast<size_t>(at)), true)].push_back(at);
 
-    // The coefficient of every pair of trees the exchange couples: the braiding between the two
+    // The coefficient of every pair of trees the exchange couples: the associator between the two
     // intermediate bases is applied to the copies of one outcome only, which is the middle map.
     std::map<std::pair<int64_t, int64_t>, std::complex<double>> factors;
     for (const auto &[marks, olds] : groups)
@@ -104,10 +103,10 @@ namespace sym
       const Sector d = chain_at(*cat, sample, p + 1);
       const Sector &b = sample.sectors.at(static_cast<size_t>(p));
       const Sector &c = sample.sectors.at(static_cast<size_t>(p + 1));
-      const at::Tensor straight = cat->F_symbol(y, b, c, d).to(at::kComplexDouble);
-      const at::Tensor braided = cat->F_symbol(y, c, b, d).to(at::kComplexDouble);
+      const at::Tensor straight = cat->associator(y, b, c, d).to(at::kComplexDouble);
+      const at::Tensor turned = cat->associator(y, c, b, d).to(at::kComplexDouble);
       TORCH_CHECK(straight.size(0) == static_cast<int64_t>(olds.size()) &&
-                    braided.size(0) == static_cast<int64_t>(news.size()),
+                    turned.size(0) == static_cast<int64_t>(news.size()),
                   "the exchange does not match the trees of the block");
       // The outcomes are a handful of sectors, so their offsets are read from a flat list: a map
       // here would allocate on every group for no reason.
@@ -120,43 +119,28 @@ namespace sym
       }
       const std::vector<FIndex> from = cat->f_columns(y, b, c, d);
       const std::vector<FIndex> to = cat->f_columns(y, c, b, d);
-      // The inverse braid is the adjoint, which for a unitary symbol is the conjugate entry by entry.
-      // The conjugate is resolved here: a lazy conjugate view is not read back by every caller.
-      const at::Tensor turn = cat->R_symbol(b, c).to(at::kComplexDouble);
-      // Exponent zero swaps the two trees without braiding them, which is what re-anchoring the
-      // cycle needs; the other two read the braiding and its inverse.
-      const at::Tensor braid = exponent == 0 ? at::eye(turn.size(0), turn.options())
-                                             : exponent < 0 ? at::resolve_conj(at::conj(turn)) : turn;
-      // Where the braiding is read: a row is a tree of the right bracketing and a column one of the
-      // left, addressed by the outcome and the copy, so a bracketing the braiding does not see has
-      // no entry.
-      const auto braid_at = [&](const FIndex &index)
+      // An exchange applies no phase, so the two bracketings meet on the same outcome and the same
+      // copy: the coefficient of a pair of trees is one exactly when the indices agree.
+      const auto offset_at = [&](const FIndex &index)
       {
         for (const auto &[sector, start] : offset)
           if (sector == index.sector) return start + index.inner;
         return static_cast<int64_t>(-1);
       };
       std::vector<int64_t> rows;
-      for (const FIndex &index : to) rows.push_back(braid_at(index));
+      for (const FIndex &index : to) rows.push_back(offset_at(index));
       std::vector<int64_t> columns;
-      for (const FIndex &index : from) columns.push_back(braid_at(index));
-      // The coupled coefficient is `braided . middle . straight^dagger`, where `middle` is the
-      // braiding scattered onto the pairs of bracketings that agree on the intermediate sector and
-      // on the vertex above it.  The matrices are a few entries wide, so the product is summed here
-      // instead of assembled out of tensor operations.
+      for (const FIndex &index : from) columns.push_back(offset_at(index));
       const int64_t to_size = static_cast<int64_t>(to.size());
       const int64_t from_size = static_cast<int64_t>(from.size());
-      const int64_t braid_columns = braid.size(1);
-      const c10::complex<double> *braided_entry = braided.data_ptr<c10::complex<double>>();
+      const c10::complex<double> *turned_entry = turned.data_ptr<c10::complex<double>>();
       const c10::complex<double> *straight_entry = straight.data_ptr<c10::complex<double>>();
-      const c10::complex<double> *braid_entry = braid.data_ptr<c10::complex<double>>();
-      // The entries the product visits, read once: which row of the braided matrix, which entry of
-      // the braiding, and which column of the straight matrix.  Only the two tree indices are left
-      // to the loop below, so its body is arithmetic and no longer a scan of matching sectors.
+      // The entries the product visits, read once: which row of the turned matrix and which column
+      // of the straight matrix meet.  Only the two tree indices are left to the loop, so its body is
+      // arithmetic and no longer a scan of matching sectors.
       struct Term
       {
-        int64_t braided_at;
-        int64_t braid_at;
+        int64_t turned_at;
         int64_t straight_at;
       };
       std::vector<Term> terms;
@@ -168,23 +152,20 @@ namespace sym
           if (columns.at(static_cast<size_t>(j)) < 0) continue;
           if (to.at(static_cast<size_t>(i)).sector != from.at(static_cast<size_t>(j)).sector) continue;
           if (to.at(static_cast<size_t>(i)).outer != from.at(static_cast<size_t>(j)).outer) continue;
-          terms.push_back(Term{i,
-                               rows.at(static_cast<size_t>(i)) * braid_columns +
-                                 columns.at(static_cast<size_t>(j)),
-                               j});
+          if (rows.at(static_cast<size_t>(i)) != columns.at(static_cast<size_t>(j))) continue;
+          terms.push_back(Term{i, j});
         }
       }
       for (size_t one = 0; one < news.size(); ++one)
         for (size_t other = 0; other < olds.size(); ++other)
         {
-          const c10::complex<double> *braided_row =
-            braided_entry + static_cast<int64_t>(one) * to_size;
+          const c10::complex<double> *turned_row =
+            turned_entry + static_cast<int64_t>(one) * to_size;
           const c10::complex<double> *straight_row =
             straight_entry + static_cast<int64_t>(other) * from_size;
           c10::complex<double> value{0.0, 0.0};
           for (const Term &term : terms)
-            value += braided_row[term.braided_at] * braid_entry[term.braid_at] *
-                     std::conj(straight_row[term.straight_at]);
+            value += turned_row[term.turned_at] * std::conj(straight_row[term.straight_at]);
           if (value.real() == 0.0 && value.imag() == 0.0) continue;
           factors.emplace(std::make_pair(news.at(one), olds.at(other)),
                           std::complex<double>(value.real(), value.imag()));
@@ -264,7 +245,7 @@ namespace sym
     return plan;
   }
 
-  Regrouping bend_regrouping(const std::shared_ptr<const FusionCategory> &cat,
+  Regrouping bend_regrouping(const std::shared_ptr<const Group> &cat,
                              const std::vector<Leg> &codomain,
                              const std::vector<Leg> &domain,
                              const BlockKey &key,
@@ -335,7 +316,7 @@ namespace sym
         const Sector first = from_codomain ? prefix : gains_root;
         const Sector middle = from_codomain ? charge : cat->dual(charge);
         const Sector last = from_codomain ? cat->dual(gains_root) : cat->dual(prefix);
-        const at::Tensor coefficients = cat->F_symbol(first, middle, last, qtotal).to(at::kComplexDouble);
+        const at::Tensor coefficients = cat->associator(first, middle, last, qtotal).to(at::kComplexDouble);
         const c10::complex<double> *entry = coefficients.data_ptr<c10::complex<double>>();
         const int64_t width = coefficients.size(1);
         const std::vector<FIndex> across = cat->f_rows(first, middle, last, qtotal);

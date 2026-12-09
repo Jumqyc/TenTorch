@@ -1,9 +1,7 @@
 from typing import Iterator, Optional, Sequence
 
-import torch
-
-from tentorch._ext import FusionTree, Leg, Tensor, window_chain, svd
-from tentorch.symmetry import FusionCategory, Sector
+from tentorch._ext import FusionTree, Leg, Tensor, window_chain
+from tentorch.symmetry import Group, Sector
 from tentorch.tensors.tree import entered
 
 
@@ -15,10 +13,10 @@ class MPO:
       sites: the site tensors, each over the codomain (bond left, out) and the domain (in, bond
         right).
       physical: the physical leg of one site, shared by every site.
-      cat: the category of the legs.
+      cat: the group of the legs.
       sector: the total charge of the operator, the trivial charge when it is None.
-      dtype: the scalar type, the type of the category when it is None.
-      device: the device, the device of the category when it is None.
+      dtype: the scalar type, the type of the group when it is None.
+      device: the device, the device of the group when it is None.
       depth: the number of sites one term of the operator spans.
     Raises:
       ValueError: when no site is given, or when a site does not have four legs.
@@ -27,7 +25,7 @@ class MPO:
     def __init__(self,
                  sites: Sequence[Tensor],
                  physical: Leg,
-                 cat: FusionCategory,
+                 cat: Group,
                  sector: Optional[Sector] = None,
                  dtype = None,
                  device = None,
@@ -106,14 +104,14 @@ class Hamiltonian:
     takes the operator Schmidt decomposition of every cut, so the virtual leg of the operator carries
     the rows of that decomposition with the charges they transfer.
     Args:
-      cat: the category of the legs.
+      cat: the group of the legs.
       physical: the physical leg of one site.
       length: the number of sites.
     Raises:
       ValueError: when the chain has no site.
     '''
 
-    def __init__(self, cat: FusionCategory, physical: Leg, length: int) -> None:
+    def __init__(self, cat: Group, physical: Leg, length: int) -> None:
         if length < 1:
             raise ValueError(f'a chain needs at least one site, not {length}')
         self.cat = cat

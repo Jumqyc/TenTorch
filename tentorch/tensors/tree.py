@@ -12,7 +12,7 @@ from typing import Callable, Iterator, Optional, Sequence
 import torch
 
 from tentorch._ext import BlockKey, FusionTree, Leg, Tensor, block_keys, fusion_trees
-from tentorch.symmetry import FusionCategory, Sector
+from tentorch.symmetry import Group, Sector
 
 
 def block_of(leg: Leg, sector: Sector) -> int:
@@ -32,11 +32,11 @@ def block_of(leg: Leg, sector: Sector) -> int:
     raise ValueError(f'the leg carries none of the sector {sector}')
 
 
-def rows(cat: FusionCategory, legs: Sequence[Leg], root: Sector) -> Iterator[tuple[FusionTree, tuple[int, ...]]]:
+def rows(cat: Group, legs: Sequence[Leg], root: Sector) -> Iterator[tuple[FusionTree, tuple[int, ...]]]:
     '''
     Every row of the block of a root, in the order the block stores them.
     Args:
-      cat: the category of the legs.
+      cat: the group of the legs.
       legs: the legs of the side, in order.
       root: the charge the side couples to.
     Returns:
@@ -47,13 +47,13 @@ def rows(cat: FusionCategory, legs: Sequence[Leg], root: Sector) -> Iterator[tup
         yield from ((tree, copy) for copy in itertools.product(*[range(mult) for mult in multiplicities]))
 
 
-def entered(cat: FusionCategory, codomain: Sequence[Leg], domain: Sequence[Leg],
+def entered(cat: Group, codomain: Sequence[Leg], domain: Sequence[Leg],
             entry: Callable[[FusionTree, tuple[int, ...], FusionTree, tuple[int, ...]], complex],
             root: Optional[Sector] = None) -> Tensor:
     '''
     A tensor with a codomain and a domain, written entry by entry.
     Args:
-      cat: the category of the legs.
+      cat: the group of the legs.
       codomain: the legs of the codomain, in order.
       domain: the legs of the domain, in order.
       entry: the coefficient of one entry, given the tree and the multiplicity copy of the codomain

@@ -12,7 +12,7 @@ namespace sym
 
   namespace
   {
-    // Whether two tensors live over one category with the same legs and the same charge.
+    // Whether two tensors live over one group with the same legs and the same charge.
     bool same_space(const Tensor &a, const Tensor &b)
     {
       return same_group(*a.cat(), *b.cat()) && a.qtotal() == b.qtotal() && a.codomain() == b.codomain() &&
@@ -20,7 +20,7 @@ namespace sym
     }
   } // namespace
 
-  Tensor::Tensor(std::shared_ptr<const FusionCategory> cat,
+  Tensor::Tensor(std::shared_ptr<const Group> cat,
                  std::vector<Leg> codomain,
                  std::vector<Leg> domain,
                  Sector qtotal,
@@ -31,15 +31,15 @@ namespace sym
         domain_(std::move(domain)),
         qtotal_(std::move(qtotal))
   {
-    if (!cat_) throw std::invalid_argument("a tensor needs a category");
+    if (!cat_) throw std::invalid_argument("a tensor needs a group");
     dtype_ = dtype.value_or(cat_->dtype());
     device_ = device.value_or(cat_->device());
     for (const Leg &leg : codomain_)
       if (!same_group(*leg.cat(), *cat_))
-        throw std::invalid_argument("a codomain leg is over a different category");
+        throw std::invalid_argument("a codomain leg is over a different group");
     for (const Leg &leg : domain_)
       if (!same_group(*leg.cat(), *cat_))
-        throw std::invalid_argument("a domain leg is over a different category");
+        throw std::invalid_argument("a domain leg is over a different group");
     const at::TensorOptions options = at::TensorOptions().dtype(dtype_).device(device_);
     // One layout per root and not one per key: the keys of a side share it, and the layout is cached
     // on the tensor so that a later access of the same root costs a lookup.
@@ -88,11 +88,6 @@ namespace sym
   const SideLayout &Tensor::rows_of(const Sector &codomain_root) const
   {
     return layouts().side(*cat_, codomain_, codomain_root);
-  }
-
-  const SideLayout &Tensor::columns_of(const Sector &domain_root) const
-  {
-    return layouts().side(*cat_, domain_, domain_root);
   }
 
   std::vector<BlockKey> Tensor::keys() const

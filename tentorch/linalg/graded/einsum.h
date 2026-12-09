@@ -36,7 +36,7 @@ namespace sym
    * codomain alone, and only a leg that has to change side is bent.
    * A label that appears twice in one operand is a trace over that pair of legs, which
    * lose both their vertices before the operands are combined; the pair has to name one space and,
-   * when both legs sit on the same side, the second is bent over with the F symbol first.  The
+   * when both legs sit on the same side, the second is bent over first.  The
    * operands are then folded into an accumulator in the order that makes the products smallest, which
    * for up to twelve operands is the exact minimum over the subsets of the operands: a step whose two
    * operands share a label brings every shared leg to the domain of the accumulator and the codomain

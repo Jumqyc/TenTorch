@@ -18,13 +18,13 @@ namespace
 {
 
   /// A bond leg of `multiplets` triplet copies and half as many trivial ones.
-  Leg bond(const std::shared_ptr<const FusionCategory> &cat, int64_t multiplets)
+  Leg bond(const std::shared_ptr<const Group> &cat, int64_t multiplets)
   {
     return Leg::from_blocks(cat, {{{0}, multiplets / 2}, {{2}, multiplets}}).first;
   }
 
   /// A spin one leg, one copy, which keeps every total charge of a tensor even.
-  Leg spin(const std::shared_ptr<const FusionCategory> &cat)
+  Leg spin(const std::shared_ptr<const Group> &cat)
   {
     return Leg::from_blocks(cat, {{{2}, 1}}).first;
   }

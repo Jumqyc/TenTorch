@@ -31,7 +31,7 @@ namespace sym
   std::complex<double> inner(const Tensor &first, const Tensor &second)
   {
     if (!same_group(*first.cat(), *second.cat()))
-      throw std::invalid_argument("a scalar product needs both tensors over one category");
+      throw std::invalid_argument("a scalar product needs both tensors over one group");
     if (first.codomain() != second.codomain() || first.domain() != second.domain())
       throw std::invalid_argument("a scalar product needs both tensors with the same legs");
     if (!(first.qtotal() == second.qtotal())) return 0.0;

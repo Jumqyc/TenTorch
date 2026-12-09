@@ -1,27 +1,28 @@
 # TenTorch
 
-A Python library for one-dimensional tensor networks whose tensors are block-sparse in a fusion category, built on PyTorch.
+A Python library for one-dimensional tensor networks whose tensors are block-sparse under a compact group, built on PyTorch.
 
-- TeNPy is a mature DMRG package on numpy that is easy to use, but it runs on the CPU, and the
-symmetry classes it releases are groups realised through Clebsch-Gordan coefficients, so its reach
-stops where a CG tensor stops. 
-- TensorKit.jl has the categorical picture in full, but it is Julia and CPU native, with GPU truncation only being stabilised in 2026. 
+- TeNPy is a mature DMRG package on numpy that is easy to use, but it runs on the CPU, and its
+symmetry classes cover groups through their Clebsch-Gordan coefficients.
+- TensorKit.jl carries the full fusion-category picture, but it is Julia and CPU native.
 
-TenTorch keeps the categorical data — the $F$ and $R$ symbols, the fusion trees — and puts the symmetry-adapted tensor and the block multiplications on ordinary `torch` arrays, so a block can live on the GPU.
+TenTorch works at the group level: a symmetry states its Clebsch-Gordan tensor and nothing else, the
+associator is derived from it, and the block-sparse tensors, the splittings and the contractions run on
+ordinary `torch` arrays so a block can live on the GPU.
 
 ## Status
 
 
 | layer | state |
 | --- | --- |
-| symmetry categories | done: no symmetry, $U(1)$, $Z_n$, $SU(2)$, $SU(3)$, Fibonacci, fermion parity |
+| symmetry groups | done: no symmetry, $U(1)$, $Z_n$, $SU(2)$, $SU(3)$, fermion parity; a group states its Clebsch-Gordan tensor and the associator is derived from it |
 | legs, fusion trees, blocks | done |
 | `einsum`, `contract`, `inner`, `norm` | done, with a plan cache per shape |
-| `svd`, `svdvals`, `qr`, `rq` | done, with the new bond carrying the charge sectors |
+| `layout`, `svd`, `svdvals`, `qr`, `rq` | done; `layout` re-expresses a tensor in any reading, and the bond of a split carries the charge sectors |
 | `MPS`, mixed canonical form | done, `qr`/`rq` moves verified against the norm and the expectation |
-| `MPO` | the container is done; the only builder is the Heisenberg chain, abelian categories only |
+| `MPO` | the container is done; the only builder is the Heisenberg chain, abelian groups only |
 | `DMRG` | two site, verified against exact diagonalisation for $L = 4, 6, 8$ |
-| non-abelian `MPO` | **not implemented**: `heisenberg()` raises for $SU(2)$, $SU(3)$ and Fibonacci, because a coefficient in the coupled tree basis is not a plain matrix element |
+| non-abelian `MPO` | **not implemented**: `heisenberg()` raises for $SU(2)$ and $SU(3)$, because a coefficient in the coupled tree basis is not a plain matrix element |
 
 
 
@@ -48,45 +49,52 @@ than swap the machine to death; `--jobs` above one multiplies the requirement.
 ## The layers
 
 ```
-symmetry/     the categories, the legs and the fusion trees (C++ engine, Python surface)
+symmetry/     the groups, the legs and the fusion trees (C++ engine, Python surface)
 tensors/      the block-sparse tensor, its block layout, and the einsum
 linalg/       svd, svdvals, qr, rq and the Krylov eigensolver
 networks/     MPS and MPO
-models/       Model, and the Heisenberg automaton that builds its MPO
+models/       Model, and the Heisenberg window operator that builds its MPO
 algorithms/   DMRG, dmrg, and exact diagonalisation
 ```
 
-- `tentorch/symmetry` — a `Sector` is a tuple of charges; a `FusionCategory` gives the fusion
-  outcomes, the associator, the braiding and the duality. Adding a symmetry means adding one
-  subclass in `tentorch/symmetry/cat`.
+- `tentorch/symmetry` — a `Sector` is a tuple of charges; a `Group` gives the fusion outcomes, the
+  duality, the quantum dimension and the Clebsch-Gordan tensor of one vertex. Adding a symmetry means
+  adding one subclass in `tentorch/symmetry/cat`.
 - `tentorch/tensors` — a `Tensor` carries a codomain and a domain of `Leg`s and one block per pair of
-  fusion trees; `einsum` plans the moves of an equation once per shape and caches the plan.
+  fusion trees; `layout` re-expresses a tensor in any other reading, one associator per exchange, and
+  `einsum` plans the shape of an equation once and caches the plan.
 - `tentorch/linalg` — the splittings, and `lanczos` for the ground state of one window.
 - `tentorch/networks/mps.py`, `mpo.py` — the state in mixed canonical form, and an operator whose
   sites carry `(bond left, out)` on the codomain and `(in, bond right)` on the domain.
 - `tentorch/models` — `Model` (the physics, and the slots a driver writes back into) and the
-  Heisenberg automaton that turns a chain into an `MPO`.
+  Heisenberg window operator that `Hamiltonian` turns into an `MPO`.
 - `tentorch/algorithms` — the two site sweep and the reference diagonalisation.
 
 ## Performance
 
-Measured on one CPU thread and on an 8 GiB RTX 4060, `u1`, `n_iter = 5`, open chain, the energy of
-every run below matching the dense value to $10^{-11}$:
+Measured on this box on one CPU thread (WSL2, `OMP_NUM_THREADS=1`), `u1`, `n_iter = 5`, open chain;
+the energy of every run matches the dense value to $10^{-11}$:
 
-| chain | bond | CPU s/sweep | GPU s/sweep |
-| --- | --- | --- | --- |
-| $L=16$ | 32 | 0.30 / 0.32 / 0.28 | 2.90 / 2.63 / 2.39 |
-| $L=32$ | 64 | 1.42 / 2.17 / 2.49 | 11.16 / 13.15 / 9.47 |
+| chain | bond | CPU s/sweep, in order |
+| --- | --- | --- |
+| $L=16$ | 32 | 0.39 / 0.50 / 0.42 / 0.33 |
+| $L=32$ | 64 | 1.60 / 3.35 / 4.86 |
 
-The CPU column is the current engine. The GPU column was measured before the leg moves were folded
-into one pass and has not been measured since.
+The later sweeps are the ones to compare: the bond still grows during the first two, so the steady
+state of the first chain is the last row.  `bench_dmrg.py` prints the numbers of the build it runs
+against, so re-measure on a quiet box rather than quoting these.
 
-The GPU is six to nine times slower here, as a contraction of these bonds is a few hundred small
-matrices, one per block pair, so a kernel launch costs more than the multiplication.
-`TENTORCH_DEVICE=cpu` forces the CPU while the bond is small. 
+The engine keeps the non-abelian multiplets: a block is a matrix over fusion trees, so moving the
+cut costs one associator per exchanged pair, and a contraction aggregates the trees into one block
+product.  A code with abelianised legs has bigger dense blocks and no recoupling, so its numbers on
+the same chains are not directly comparable.  A one-shot contraction of all operands was implemented
+and measured against the tree contraction; it was faster only while the bond carried a few
+multiplets and was several times slower from the second sweep on, and the finding is recorded in
+`tentorch/tensors/TODOs.txt` (item 4).
 
-- For reference, TeNPy on the same chains and the same settings takes
-0.08/0.22/0.29 s ($L=16$, $\chi = 32$) and 0.15/0.39/0.52 s ($L=32$, $\chi = 64$). The difference is that TenPy uses Group theory Clebsch-Gordan coefficients and fully utilize block structure of tensor, where as the categorical approach creates sparser block, and permutes the trees sequentially, making it less computational friendly.  
+The GPU has not been measured on this engine: the CUDA build of the extension does not import on
+the WSL box these numbers come from (a driver problem, not the engine), so every run here is on the
+CPU.  `TENTORCH_DEVICE=cpu` forces the CPU.
 
 `bench/` holds the measurement scripts: `bench_dmrg.py` for the sweep above and `build.py` for the
 C++ engine benchmarks. `bench/README.md` records what each one measures.
@@ -94,8 +102,8 @@ C++ engine benchmarks. `bench/README.md` records what each one measures.
 ## Tests
 
 ```shell
-.venv/bin/python -m pytest tests -q                    # 26 tests, about two seconds
-TENTORCH_SLOW=1 .venv/bin/python -m pytest tests -q    # adds the long chain, about 45 s
+.venv/bin/python -m pytest tests -q                    # 76 tests, about five seconds
+TENTORCH_SLOW=1 .venv/bin/python -m pytest tests -q    # adds the long chain, about 75 s
 ```
 
 `tests/README.md` says what is covered and what is not.
@@ -103,7 +111,9 @@ TENTORCH_SLOW=1 .venv/bin/python -m pytest tests -q    # adds the long chain, ab
 ## Documentation
 
 `doc/main.pdf` (built from `doc/main.tex` with `pdflatex`) is the theory: the group picture, how it
-becomes a category, a worked $SU(2)$ fusion example, the diagram algorithm, and charge flow.
+becomes a category, a worked $SU(2)$ fusion example, the diagram algorithm, and charge flow.  The
+notes still develop the fusion-category picture; the code now builds everything from the group's
+Clebsch-Gordan tensor, so the notes are ahead of it and a rewrite is pending.
 
 The notebooks under `examples/` were written against an earlier API — `tentorch.dmrg(model)`, a
 `tentorch.sites` module, an Ising and an AKLT model — and do not run against the current package.

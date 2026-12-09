@@ -38,6 +38,23 @@ namespace sym
 
   } // namespace
 
+  // The domain order `layout` leaves legs out in: the domain legs in their order, then the codomain
+  // legs the list leaves out, reversed.
+  static std::vector<int64_t> below_of(const Tensor &tensor, const std::vector<int64_t> &above)
+  {
+    const int64_t height = static_cast<int64_t>(tensor.codomain().size());
+    const int64_t total = tensor.nlegs();
+    std::vector<bool> named(static_cast<size_t>(total), false);
+    for (const int64_t leg : above)
+      if (0 <= leg && leg < total) named.at(static_cast<size_t>(leg)) = true;
+    std::vector<int64_t> below;
+    for (int64_t leg = height; leg < total; ++leg)
+      if (!named.at(static_cast<size_t>(leg))) below.push_back(leg);
+    for (int64_t leg = height - 1; leg >= 0; --leg)
+      if (!named.at(static_cast<size_t>(leg))) below.push_back(leg);
+    return below;
+  }
+
   // The caller names the legs of the far side in the order the boundary runs, and the domain holds
   // them in the reverse order.
   static std::vector<int64_t> reversed(std::vector<int64_t> legs)
@@ -59,8 +76,10 @@ namespace sym
       throw std::invalid_argument("a bond needs at least one multiplet, got " +
                                   std::to_string(*max_bond));
 
-    const Tensor arranged = left ? (right ? tensor.recut(*left, reversed(*right)) : tensor.recut(*left)) : tensor;
-    const std::shared_ptr<const FusionCategory> cat = arranged.cat();
+    const Tensor arranged =
+      left ? (right ? tensor.layout(*left, reversed(*right)) : tensor.layout(*left, below_of(tensor, *left)))
+           : tensor;
+    const std::shared_ptr<const Group> cat = arranged.cat();
     std::vector<Factor> factors;
     for (const auto &[key, matrix] : arranged.blocks())
     {
@@ -211,7 +230,7 @@ namespace sym
     // root of the block, so that first over the bond contracts with second back to the tensor.
     Decomposition split_blocks(const Tensor &tensor, const std::vector<Piece> &pieces)
     {
-      const std::shared_ptr<const FusionCategory> cat = tensor.cat();
+      const std::shared_ptr<const Group> cat = tensor.cat();
       std::map<Sector, int64_t> multiplicities;
       std::map<Sector, int64_t> next;
       std::vector<Piece> placed = pieces;
@@ -243,7 +262,9 @@ namespace sym
                                std::optional<std::vector<int64_t>> left,
                                std::optional<std::vector<int64_t>> right)
   {
-    const Tensor arranged = left ? (right ? tensor.recut(*left, reversed(*right)) : tensor.recut(*left)) : tensor;
+    const Tensor arranged =
+      left ? (right ? tensor.layout(*left, reversed(*right)) : tensor.layout(*left, below_of(tensor, *left)))
+           : tensor;
     std::vector<Piece> pieces;
     for (const auto &[key, matrix] : arranged.blocks())
     {
@@ -258,7 +279,9 @@ namespace sym
                                std::optional<std::vector<int64_t>> left,
                                std::optional<std::vector<int64_t>> right)
   {
-    const Tensor arranged = left ? (right ? tensor.recut(*left, reversed(*right)) : tensor.recut(*left)) : tensor;
+    const Tensor arranged =
+      left ? (right ? tensor.layout(*left, reversed(*right)) : tensor.layout(*left, below_of(tensor, *left)))
+           : tensor;
     std::vector<Piece> pieces;
     for (const auto &[key, matrix] : arranged.blocks())
     {

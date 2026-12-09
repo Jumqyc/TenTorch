@@ -1,6 +1,5 @@
-// The fusion categories of the engine: the labels, their fusion, the F symbol that recouples a
-// fusion tree and the R symbol that exchanges two neighbouring labels.  The tensor engine includes
-// this header only, so what a concrete symmetry is stays behind the interface.
+// The groups of the engine: the sector labels, their fusion, the duality and the
+// Clebsch-Gordan tensor of one vertex, which is the only symbol a group states.
 #pragma once
 
 #include <ATen/ATen.h>
@@ -13,6 +12,7 @@
 #include <memory>
 #include <stdexcept>
 #include <string>
+#include <tuple>
 #include <unordered_map>
 #include <utility>
 #include <vector>
@@ -22,14 +22,14 @@ namespace sym
 
   /**
    * @brief The widest label the engine is built for: a sector holds at most this many integers.
-   * @details SU(2) needs one entry and SU(3) two, so four covers the labels a further category would
+   * @details SU(2) needs one entry and SU(3) two, so four covers the labels a further group would
    * plausibly use while keeping the struct small enough to sit in a vector.
    */
   constexpr int64_t kMaxSectorRank = 4;
 
   /**
-   * @brief One simple object of the category, as the integers that name it in the basis the concrete
-   * category chooses, held inside the struct.
+   * @brief One sector of a group, as the integers that name it in the basis the concrete group
+   * chooses, held inside the struct.
    * @details SU(2) uses one entry, the twice-spin $2j$; SU(3) uses two, the Dynkin labels $(p, q)$;
    * $Z_N$ uses one residue in $[0, N)$.  Two sectors are the same object exactly when their entries
    * are equal, so the sector doubles as the key of a block.
@@ -169,7 +169,7 @@ namespace sym
   };
 
   /**
-   * @brief One row or column of an $F$ symbol: the inner sector and the two vertices it joins.
+   * @brief One row or column of the associator: the inner sector and the two vertices it joins.
    * @details A row of $F^{d}_{abc}$ is an $e$ from `outcomes(a, b)` together with the vertex index of
    * $a \otimes b \to e$ and the vertex index of $e \otimes c \to d$; a column is the same through an
    * $f$ from `outcomes(b, c)`.  The address list is the only thing that says which entry of the
@@ -183,64 +183,60 @@ namespace sym
   };
 
   /**
-   * @brief One row or column of an $R$ symbol: the coupled sector and the vertex index.
-   */
-  struct RIndex
-  {
-    Sector sector;   ///< the sector the vertex couples to
-    int64_t copy;    ///< vertex index of that fusion
-  };
-
-  /**
-   * @brief The device a category materialises its symbols on when it is not told otherwise.
+   * @brief The device a group materialises its symbols on when it is not told otherwise.
    * @return The CUDA device when the build can use one, and the CPU otherwise.
    */
   c10::Device default_device();
 
   /**
-   * @brief A fusion category: the labels, how they fuse, and the two symbols that recouple them.
-   * @details The conventions below are the contract between a category and the engine, because
-   * every tensor of the engine is stored in the tree basis this interface defines.
+   * @brief A group as the engine uses it: the sectors, their fusion, the duality, and the
+   * Clebsch-Gordan tensor of one vertex.
+   * @details The Clebsch-Gordan tensor is the only symbol a group states.  Every basis the engine
+   * stores a tensor in, every recoupling weight it applies and every dense readout it offers is
+   * built from these vertices.  The associator is derived from them and never stated.
    *
-   * A block of a tensor carries one sector per leg and one multiplicity index per vertex of its
-   * fusion tree.  The entry of a block is the coefficient of that basis vector.  A vertex is
-   * normalised as an isometry onto the sector it couples to, $\|C^{c}_{ab}\|^{2}_{F} = d_c$ for each
-   * copy, so a tree over legs with root $r$ has $\|\text{tree}\|^{2} = d_r$ and two different trees
-   * are orthogonal: the tree basis is orthonormal up to the dimension of the root.  Three
-   * consequences the engine relies on:
+   * The conventions of a vertex are the contract between a group and the engine:
    *
-   * - The block of a tensor is the list of coefficients, not a matrix of overlap integrals.
-   * - `F_symbol` and `R_symbol` are unitary matrices, so a move is a lossless basis change.
-   * - A move multiplies by a matrix, not by a phase, as soon as a multiplicity exceeds one.
+   * - $C^{c}_{ab}$ has the shape $(\dim a, \dim b, \dim c)$ and one copy per vertex of
+   *   $a \otimes b \to c$; it is an isometry onto the sector it couples to,
+   *   $\sum_{\alpha\beta}\|C^{c}_{ab}[\mu,\alpha,\beta]\|^{2} = d_c$ for every copy, and two copies
+   *   are orthogonal.
+   * - A tree over legs with root $r$ is the product of its vertex tensors, so its squared norm is
+   *   $d_r$ and two different trees are orthogonal: the tree basis is orthonormal up to the
+   *   dimension of its root.
+   * - The associator is derived from the vertices, not stated by the group: it is the overlap of the
+   *   two bracketings of three legs, divided by $d_d$, and it is unitary because each tree is an
+   *   isometry into its root.
    */
-  class FusionCategory
+  class Group
   {
   public:
     /**
-     * @brief Attach a name and a device to the category.
-     * @param name The name of the category, for error messages and for the hash of a fusion tree.
+     * @brief Attach a name and a device to the group.
+     * @param name The name of the group, for error messages.
      * @param device The device the symbols and the cached tables are materialised on.
      */
-    FusionCategory(std::string name, c10::Device device = default_device());
-    virtual ~FusionCategory() = default;
+    Group(std::string name, c10::Device device = default_device());
+    virtual ~Group() = default;
 
     /**
      * @brief The sectors $a \otimes b$ fuses to, each listed once with its multiplicity.
      * @param a The first sector.
      * @param b The second sector.
-     * @return The outcomes, in the order that fixes the block order of `F_symbol` and `R_symbol`.
-     * @details The order is part of the contract, not an implementation detail: two categories that
+     * @return The outcomes, in the order that fixes the block order of the associator and of the
+     * vertices.
+     * @details The order is part of the contract, not an implementation detail: two groups that
      * return the same set in a different order describe different bases, and their symbols differ by
      * a permutation.
      *
      * The table of a pair is computed on the first request and then held, so a lookup allocates
      * nothing and the reference stays valid until `clear_cache`.  The cache is an optimisation only:
-     * every answer is the one the concrete category computes.
+     * every answer is the one the concrete group computes.
      */
     const std::vector<Outcome> &outcomes(const Sector &a, const Sector &b) const;
 
     /**
-     * @brief Drop the fusion tables this object holds.
+     * @brief Drop the fusion tables, the vertices and the associators this object holds.
      * @details A reference `outcomes` returned before the call must not be used after it.
      */
     virtual void clear_cache() const;
@@ -265,8 +261,22 @@ namespace sym
     int64_t n_symbol(const Sector &a, const Sector &b, const Sector &c) const;
 
     /**
-     * @brief The associator $F^{d}_{abc}$: the matrix that recouples $((a \otimes b) \otimes c)
-     * \to d$ into $(a \otimes (b \otimes c)) \to d$.
+     * @brief The Clebsch-Gordan tensor $C^{c}_{ab}$ of one copy, memoised.
+     * @param a The sector of the first leg.
+     * @param b The sector of the second leg.
+     * @param c The coupled sector, one outcome of `outcomes(a, b)`.
+     * @param copy The copy index in $[0, N^c_{ab})$.
+     * @return A tensor of shape (dim a, dim b, dim c), one entry per component of the three legs.
+     * @details It is the embedding of one copy into the tensor product, normalised as the class
+     * comment states.  The tensor of one sector triple is computed once per object and then held,
+     * because every symbol the engine reads from a group is a contraction of these vertices.  It is
+     * built and kept on the host, like the symbols derived from it.
+     */
+    at::Tensor clebsch_gordan(const Sector &a, const Sector &b, const Sector &c,
+                              int64_t copy) const;
+
+    /**
+     * @brief The associator $F^{d}_{abc}$, the overlap of the two bracketings of three legs.
      * @param a The first sector, the leftmost of the left tree.
      * @param b The second sector.
      * @param c The third sector.
@@ -282,37 +292,14 @@ namespace sym
      * A row is addressed by three indices: the inner sector $e$ of $a \otimes b$, taken in the order
      * `outcomes(a, b)` returns it; then the vertex $a \otimes b \to e$ in $[0, N^e_{ab})$; then the
      * vertex $e \otimes c \to d$ in $[0, N^d_{ec})$.  A column is addressed the same way through $f$
-     * from `outcomes(b, c)`, $b \otimes c \to f$ and $a \otimes f \to d$.
+     * from `outcomes(b, c)`.
      *
-     * The gauge is fixed by the tree basis: every vertex is an isometry onto its coupled sector,
-     * $\|C^{c}_{ab}\|^2_F = d_c$ for each copy, so a tree over legs with root $r$ has
-     * $\|\text{tree}\|^2 = d_r$ and two different trees are orthogonal.  The phase of each
-     * multiplicity index is the one the concrete category chose; a change of gauge multiplies the
-     * matrix by diagonal unitaries and leaves the pentagon equation invariant.
-     *
-     * The matrix lives on the host: the recoupling plans read it entry by entry, so a device copy
-     * would only be copied back.
+     * The matrix is derived from the vertices, never stated by a group: it is the overlap of the two
+     * bracketings divided by $d_d$, so a group cannot state a symbol that disagrees with its own
+     * Clebsch-Gordan tensors.  It lives on the host: the recoupling weights read it entry by entry,
+     * so a device copy would only be copied back.
      */
-    virtual at::Tensor F_symbol(const Sector &a,
-                                const Sector &b,
-                                const Sector &c,
-                                const Sector &d) const = 0;
-
-    /**
-     * @brief The braiding $R_{bc}$: the matrix that exchanges two neighbouring sectors.
-     * @param b The left sector before the exchange.
-     * @param c The right sector before the exchange.
-     * @return A square matrix of side $\sum_e N^e_{bc} = \sum_e N^e_{cb}$, empty when the two
-     * sectors do not fuse at all.
-     * @details The rows are addressed by $e$ from `outcomes(b, c)` and its vertex index, the columns
-     * by $e$ from `outcomes(c, b)` and its vertex index.  The matrix is the relation between the two
-     * vertices, $\text{straight}_r = \sum_c R_{bc}[r, c] \, \text{swapped}_c$, both read in the
-     * $(b, c, e)$ axis order.  It is block diagonal in $e$, one block of shape
-     * $N^e_{bc} \times N^e_{cb}$ per outcome, and it is unitary in the standard normalisation.  For a
-     * multiplicity-free category every block is a single entry, which is the usual phase $R^c_{bc}$.
-     * The matrix lives on the host, like `F_symbol`.
-     */
-    virtual at::Tensor R_symbol(const Sector &b, const Sector &c) const = 0;
+    at::Tensor associator(const Sector &a, const Sector &b, const Sector &c, const Sector &d) const;
 
     /**
      * @brief The rows of $F^{d}_{abc}$: the left tree $((a \otimes b) \otimes c) \to d$.
@@ -322,43 +309,19 @@ namespace sym
      * @param d The outer sector both trees fuse to.
      * @return One entry per row, in the order the matrix lists them.
      * @details Not virtual: the order follows from `outcomes` alone, so it is written once here and
-     * every `F_symbol` reads it.  An inner sector that cannot reach $d$ contributes no rows.
+     * every vertex reads it.  An inner sector that cannot reach $d$ contributes no rows.
      */
     std::vector<FIndex> f_rows(const Sector &a, const Sector &b, const Sector &c, const Sector &d) const;
 
     /**
      * @brief The columns of $F^{d}_{abc}$: the right tree $(a \otimes (b \otimes c)) \to d$.
-     * @param a The first sector of the right tree.
+     * @param a The first sector of the left tree.
      * @param b The second sector.
      * @param c The third sector.
      * @param d The outer sector both trees fuse to.
      * @return One entry per column, in the order the matrix lists them.
      */
     std::vector<FIndex> f_columns(const Sector &a, const Sector &b, const Sector &c, const Sector &d) const;
-
-    /**
-     * @brief The rows of $R_{bc}$, and its columns with $b$ and $c$ exchanged.
-     * @param b The left sector.
-     * @param c The right sector.
-     * @return One entry per row: the sector `outcomes(b, c)` yields and its vertex index.
-     */
-    std::vector<RIndex> r_rows(const Sector &b, const Sector &c) const;
-
-    /**
-     * @brief The quantum dimension $d_a$, the Perron eigenvalue of the fusion matrix of $a$.
-     * @param a The sector.
-     * @return A real, positive, multiplicative dimension: $d_a d_b = \sum_c N^c_{ab} d_c$ and
-     * $d_{\bar a} = d_a$, with $d_1 = 1$.
-     * @details For a category of representations it is the dimension of the space the sector stands
-     * for, an integer, and the number of components the Clebsch-Gordan tensor of a vertex carries
-     * per leg.  A general fusion category has no such space and the dimension is the Frobenius-Perron
-     * eigenvalue: the Fibonacci category has $d_\tau = (1 + \sqrt{5}) / 2$, irrational.
-     *
-     * The engine never turns a dimension into a block size.  A block is sized by the multiplicities
-     * of the trees alone, because the tree basis already carries the components; a dense array that
-     * a dimension would size does not exist anywhere in the engine.
-     */
-    virtual double q_dim(Sector a) const = 0;
 
     /**
      * @brief The dual sector $\bar a$.
@@ -371,61 +334,93 @@ namespace sym
     virtual Sector dual(Sector a) const = 0;
 
     /**
-     * @brief The Frobenius-Schur indicator $\nu_a$ of a sector.
-     * @param a The sector.
-     * @return $+1$ or $-1$, with $\nu_1 = +1$ and $\nu_{\bar a} = \nu_a$.
-     * @details The invariant form of a simple sector is the map from $a \otimes \bar a$ to the
-     * trivial sector, and on the space of $a$ it is symmetric ($\nu_a = +1$, real type) or
-     * antisymmetric ($\nu_a = -1$, quaternionic type).  It is the phase a leg picks up when it is
-     * turned around, $\nu_a = R^{1}_{a\bar a}$: a sector whose pair braids with a sign, like the
-     * spin-$1/2$ of SU(2) or the odd sector of the fermion parity, carries $\nu_a = -1$.
-     */
-    virtual double frobenius_schur_sign(const Sector& a) const = 0;
-
-    /**
      * @brief The trivial sector, the unit of the fusion.
      * @return The sector $1$ with $1 \otimes a = a \otimes 1 = a$ and $d_1 = 1$.
      */
     virtual Sector trivial() const = 0;
 
     /**
-     * @brief The scalar type of the matrices `F_symbol` and `R_symbol` return.
-     * @return A real type when every symbol is real in the gauge the category chose, and a complex
-     * one otherwise.
+     * @brief The quantum dimension $d_a$, the dimension of the sector's representation space.
+     * @param a The sector.
+     * @return A real, positive, multiplicative dimension: $d_a d_b = \sum_c N^c_{ab} d_c$ and
+     * $d_{\bar a} = d_a$, with $d_1 = 1$.
+     * @details For a group of representations it is the dimension of the space the sector stands for,
+     * an integer, and the number of components the Clebsch-Gordan tensor of a vertex carries per leg.
+     *
+     * The engine never turns a dimension into a block size.  A block is sized by the multiplicities
+     * of the trees alone, because the tree basis already carries the components; a dense array that a
+     * dimension would size does not exist anywhere in the engine.
+     */
+    virtual double q_dim(Sector a) const = 0;
+
+    /**
+     * @brief The Frobenius-Schur indicator $\nu_a$ of a sector.
+     * @param a The sector.
+     * @return $+1$ or $-1$, with $\nu_1 = +1$ and $\nu_{\bar a} = \nu_a$.
+     * @details The invariant form of a simple sector is the map from $a \otimes \bar a$ to the
+     * trivial sector, and on the space of $a$ it is symmetric ($\nu_a = +1$, real type) or
+     * antisymmetric ($\nu_a = -1$, quaternionic type).  It is the phase a leg picks up when it is
+     * turned around: a sector whose pair carries the sign, like the spin-$1/2$ of SU(2) or the odd
+     * sector of the fermion parity, has $\nu_a = -1$.
+     */
+    virtual double frobenius_schur_sign(const Sector &a) const = 0;
+
+    /**
+     * @brief The scalar type of the matrices the group returns.
+     * @return A real type when every symbol is real in the basis the group chose, and a complex one
+     * otherwise.
      */
     virtual c10::ScalarType dtype() const = 0;
 
     /**
-     * @brief The device the cached tables of the category live on.
+     * @brief The device the cached tables of the group live on.
      * @return The device the fusion tables and the mutable caches allocate on.
-     * @details The symbols (`F_symbol`, `R_symbol`, `clebsch_gordan`) are built and held on the
-     * host, because the recoupling plans read them entry by entry; the device names only where the
-     * tables that a contraction touches are materialised.  It is object state here because those
-     * tables are cached, and every concrete category inherits it from its constructor.
+     * @details The symbols (`clebsch_gordan`, `associator`) are built and held on the host, because
+     * the recoupling weights read them entry by entry; the device names only where the tables that a
+     * contraction touches are materialised.  It is object state here because those tables are
+     * cached, and every concrete group inherits it from its constructor.
      */
     virtual c10::Device device() const;
 
     /**
-     * @brief The name the category was constructed with.
-     * @return The name, for error messages and for the hash of a fusion tree.
+     * @brief The name the group was constructed with.
+     * @return The name, for error messages.
      */
     const std::string &name() const;
 
-   protected:
+  protected:
     /**
      * @brief The outcomes of $a \otimes b$, computed when the pair is first asked for.
      * @param a The first sector.
      * @param b The second sector.
-     * @return The outcomes in the order that fixes the block order of `F_symbol` and `R_symbol`.
-     * @details The one method a concrete category implements; `outcomes` wraps it with the cache.
+     * @return The outcomes in the order that fixes the block order of the vertices.
+     * @details The one method a concrete group implements for its fusion; `outcomes` wraps it with
+     * the cache.
      */
     virtual std::vector<Outcome> compute_outcomes(const Sector &a, const Sector &b) const = 0;
+
+    /**
+     * @brief Compute the Clebsch-Gordan tensor $C^{c}_{ab}$ of one copy.
+     * @param a The sector of the first leg.
+     * @param b The sector of the second leg.
+     * @param c The coupled sector, one outcome of `outcomes(a, b)`.
+     * @param copy The copy index in $[0, N^c_{ab})$.
+     * @return A tensor of shape (dim a, dim b, dim c).
+     * @details The one symbol a concrete group states; `clebsch_gordan` wraps it with the cache, so
+     * every reader of a vertex goes through the same table.
+     */
+    virtual at::Tensor compute_clebsch_gordan(const Sector &a, const Sector &b, const Sector &c,
+                                              int64_t copy) const = 0;
 
   private:
     std::string name_;
     c10::Device device_;
     // One fusion table per pair, keyed by the sectors themselves so that a lookup copies nothing.
     mutable std::unordered_map<std::pair<Sector, Sector>, std::vector<Outcome>, PairHash> outcomes_cache_;
+    // One vertex per (a, b, c, copy); every symbol is a host tensor, so no device is in the key.
+    mutable std::map<std::tuple<Sector, Sector, Sector, int64_t>, at::Tensor> cg_cache_;
+    // One associator per sector quadruple, derived from the vertices.
+    mutable std::map<std::tuple<Sector, Sector, Sector, Sector>, at::Tensor> f_cache_;
   };
 
 } // namespace sym

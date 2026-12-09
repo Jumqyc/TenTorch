@@ -36,40 +36,37 @@ namespace sym
    * tensor.
    * Every block of every key is allocated, so a key the legs allow always names a matrix.
    *
-   * A tensor is data.  It holds the category, the legs of the two sides, its total charge and its
+   * A tensor is data.  It holds the group, the legs of the two sides, its total charge and its
    * blocks, and nothing else: the layout of a block is a function of the legs and the roots, so
-   * storing it would be a second copy of the same information.  In particular it does not record
-   * which legs were braided to bring the entries where they are: a braid that leaves every leg on
-   * its side changes no layout, and its effect is in the entries alone.
+   * storing it would be a second copy of the same information.
    *
-   * A reading is the pair of ordered legs, the codomain first.  The boundary holds the same legs in
-   * a cycle, the codomain in its order and the domain after it reversed, so a reading is a place on
-   * that cycle to open it and a place to cut it.  Turning the cut alone is `recut`; moving the
-   * opening alone is `rotate`; every other reading moves one leg past another, and that is
-   * `permute`, which turns the legs that pass each other and multiplies their trees by $R$.
+   * A reading is the pair of ordered legs, the codomain first.  `layout` re-expresses the same
+   * entries in another reading: the legs the reading moves past one another trade their fusion trees,
+   * one associator per exchange, and a leg that changes side is bent through its duality.  The
+   * relabelling carries no phase, so it is invertible and its inverse is the reading undone.
    */
   class Tensor
   {
   public:
     /**
      * @brief A tensor whose blocks are all zero.
-     * @param cat The category.
+     * @param cat The group.
      * @param codomain The legs of the codomain, in order.
      * @param domain The legs of the domain, in order.
      * @param qtotal The charge the tensor as a whole carries.
-     * @param dtype The scalar type, the category's own when omitted.
-     * @param device The device, the category's own when omitted.
-     * @throws std::invalid_argument When a leg is over a different category.
-     * @throws std::invalid_argument When the category is null.
+     * @param dtype The scalar type, the group's own when omitted.
+     * @param device The device, the group's own when omitted.
+     * @throws std::invalid_argument When a leg is over a different group.
+     * @throws std::invalid_argument When the group is null.
      */
-    Tensor(std::shared_ptr<const FusionCategory> cat,
+    Tensor(std::shared_ptr<const Group> cat,
            std::vector<Leg> codomain,
            std::vector<Leg> domain,
            Sector qtotal,
            std::optional<c10::ScalarType> dtype = std::nullopt,
            std::optional<c10::Device> device = std::nullopt);
 
-    const std::shared_ptr<const FusionCategory> &cat() const { return cat_; }
+    const std::shared_ptr<const Group> &cat() const { return cat_; }
     const std::vector<Leg> &codomain() const { return codomain_; }
     const std::vector<Leg> &domain() const { return domain_; }
     const Sector &qtotal() const { return qtotal_; }
@@ -100,89 +97,24 @@ namespace sym
      */
     const SideLayout &rows_of(const Sector &codomain_root) const;
 
-    /**
-     * @brief The layout of one domain root.
-     * @param domain_root The sector the domain couples to.
-     * @return The trees of that root and where each one starts; the layout is read from the cache
-     * that holds the sides of every tensor of this shape.
-     */
-    const SideLayout &columns_of(const Sector &domain_root) const;
-
     // The block keys, in the order the constructor allocates them.
     std::vector<BlockKey> keys() const;
 
     /**
-     * @brief The same tensor with `above` on the codomain and `below` on the domain, turning the cut
-     * only.
+     * @brief The same tensor read with `above` on the codomain and `below` on the domain.
      * @param above The legs to read as codomain, in the order they are to appear; a leg is numbered
      * over the codomain legs followed by the domain legs, as `legs()` numbers them.
      * @param below The legs to read as domain, in the order they are to appear.  The two lists name
      * every leg exactly once.
      * @return The entries in the basis of that reading.
-     * @throws std::invalid_argument When a number is out of range, is named twice, is left out, or
-     * the reading has to move one leg past another.
-     * @details A reading the boundary does not already hold in that order is reached by taking legs
-     * off one end of the cycle and putting them back on the other, one $F$ recoupling per turn, and
-     * the entries stay in the basis they are written in.  A leg stores the space it indexes and not
-     * the side it sits on, so a leg that changes side keeps its space and the total charge stays as
-     * it was.  Every fold is applied to every tree it leaves free, so the whole chain costs one pass
-     * per step and one output tensor, whose buffers are reused from one step to the next.
-     */
-    Tensor recut(const std::vector<int64_t> &above, const std::vector<int64_t> &below) const;
-
-    /**
-     * @brief The same tensor with `above` on the codomain and `below` on the domain, turning the legs
-     * that have to pass each other.
-     * @param above The legs to read as codomain, in the order they are to appear.
-     * @param below The legs to read as domain, in the order they are to appear.
-     * @return The entries in the basis of that reading.
      * @throws std::invalid_argument When a number is out of range, is named twice, or is left out.
-     * @details A reading the cut can turn to is `recut`, and a reading that only moves the opening
-     * of the boundary is `rotate`; neither braids.  Any other reading is reached against one
-     * reference reading, the codomain holding every leg in ascending order: the crossings that took
-     * the reference here are undone first and the crossings that take the reference to the wanted
-     * reading are applied after, so a reading reached in two moves is the same tensor as the same
-     * reading reached in one, and no path a caller takes can change the answer.  Each crossing
-     * multiplies the trees it leaves free by $R$, and this is the only place the engine braids a
-     * tensor.
+     * @details This is the one relocation the tensor offers: a leg that changes side is bent through
+     * its duality, and two legs that trade places are re-expressed in the recoupled tree, one
+     * associator per exchange.  The recoupling carries no phase, so a reading and its
+     * inverse are the same tensor word for word.  The entries are coefficients in the tree basis, so
+     * the reading is a change of basis and not a contraction: it preserves the norm.
      */
-    Tensor permute(const std::vector<int64_t> &above, const std::vector<int64_t> &below) const;
-
-    /**
-     * @brief The same tensor with `above` on the codomain and `below` on the domain, without a braid.
-     * @param above The legs to read as codomain, in the order they are to appear.
-     * @param below The legs to read as domain, in the order they are to appear.
-     * @return The entries in the basis of that reading.
-     * @throws std::invalid_argument When a number is out of range, is named twice, or is left out.
-     * @details This is the relocation a planar diagram allows: a leg that changes side is bent
-     * through its duality, and two legs that trade places on one side are re-expressed in the
-     * recoupled tree, one $F$ per exchange and no $R$.  It is not `permute`: a reading past another
-     * leg would cross two strands there, which is an exchange, and here nothing crosses.  A tensor
-     * read one way and then back is the tensor it started as, on every category, braided or not.
-     */
-    Tensor transpose(const std::vector<int64_t> &above, const std::vector<int64_t> &below) const;
-
-    /**
-     * @brief The same tensor read from another leg of its boundary, the cut left where it is.
-     * @param steps How many places the reading moves its first leg along the boundary; a negative
-     * number reads the cycle the other way.
-     * @return The same entries in the basis of that reading.
-     * @details A boundary is a cycle, so the leg a reading starts from is a choice of where to open
-     * it and not a property of the tensor.  This opens the cycle `steps` places further and keeps
-     * the width of the cut, which is one reading among the others and is reached through `permute`.
-     */
-    Tensor rotate(int64_t steps) const;
-
-    /**
-     * @brief The same tensor with `above` on the codomain and every other leg on the domain.
-     * @param above The legs to read as codomain, in the order they are to appear.
-     * @return The same entries read with that reading, the legs of the domain in the order the cuts
-     * leave them in: the legs the domain already held, then the legs `above` leaves out in the
-     * reverse of their own order.
-     * @throws std::invalid_argument When a number is out of range, is named twice, is left out, or
-     * the reading has to move one leg past another.
-     */
-    Tensor recut(const std::vector<int64_t> &above) const;
+    Tensor layout(const std::vector<int64_t> &above, const std::vector<int64_t> &below) const;
 
     /**
      * @brief The conjugate of the tensor, read as the bra.
@@ -210,7 +142,7 @@ namespace sym
      * @brief Adds `other` into this tensor, block by block.
      * @param other The tensor to add, with the same legs and the same charge.
      * @return This tensor.
-     * @throws std::invalid_argument When `other` is over another category, or does not carry the
+     * @throws std::invalid_argument When `other` is over another group, or does not carry the
      * same legs and the same charge.
      * @details The tree basis of a side is fixed by the legs and the root, so two tensors with the
      * same legs hold their coefficients over one basis and a sum is a sum of coefficients.
@@ -221,7 +153,7 @@ namespace sym
      * @brief Subtracts `other` from this tensor, block by block.
      * @param other The tensor to subtract, with the same legs and the same charge.
      * @return This tensor.
-     * @throws std::invalid_argument When `other` is over another category, or does not carry the
+     * @throws std::invalid_argument When `other` is over another group, or does not carry the
      * same legs and the same charge.
      */
     Tensor &operator-=(const Tensor &other);
@@ -255,7 +187,7 @@ namespace sym
     c10::Device device() const { return device_; }
 
   private:
-    std::shared_ptr<const FusionCategory> cat_;
+    std::shared_ptr<const Group> cat_;
     std::vector<Leg> codomain_;
     std::vector<Leg> domain_;
     Sector qtotal_;

@@ -171,27 +171,27 @@ namespace sym
   // The layout of one side at one root.  A plan needs the layout of every side it starts from and
   // ends at, and those repeat for every block of a tensor and every sweep, so the walk over the
   // fusion trees is done once per (side, root) instead of once per block.
-  const SideLayout &TensorCaches::side(const FusionCategory &category, const std::vector<Leg> &legs,
+  const SideLayout &TensorCaches::side(const Group &group, const std::vector<Leg> &legs,
                                        const Sector &root) const
   {
     std::vector<int64_t> bytes;
     write_legs(bytes, legs);
-    const auto asked = std::make_tuple(static_cast<const void *>(&category),
+    const auto asked = std::make_tuple(static_cast<const void *>(&group),
                                        &*interned_.insert(std::move(bytes)).first, root);
     const auto found = layouts_.find(asked);
     if (found != layouts_.end()) return found->second;
-    return layouts_.emplace(asked, layout_of(category, legs, root)).first->second;
+    return layouts_.emplace(asked, layout_of(group, legs, root)).first->second;
   }
 
   // The rows a root gives on a side, built once per shape: a layout is a search over the fusion
   // trees, which is dearer than the walk it sizes, and a chain asks for the same shapes again.
-  int64_t TensorCaches::rows(const std::shared_ptr<const FusionCategory> &category,
+  int64_t TensorCaches::rows(const std::shared_ptr<const Group> &group,
                              const std::vector<Leg> &legs, const Sector &root) const
   {
-    const auto asked = std::make_pair(category, shape_key(legs, root));
+    const auto asked = std::make_pair(group, shape_key(legs, root));
     const auto found = rows_.find(asked);
     if (found != rows_.end()) return found->second;
-    return rows_.emplace(asked, layout_of(*category, legs, root).rows()).first->second;
+    return rows_.emplace(asked, layout_of(*group, legs, root).rows()).first->second;
   }
 
   const Regrouping *TensorCaches::find(const PlanQuery &query) const

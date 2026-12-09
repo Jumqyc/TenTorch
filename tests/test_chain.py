@@ -7,7 +7,7 @@ number of bonds.
 '''
 import pytest
 
-from tentorch import Leg, MPS, ising, u1
+from tentorch import Leg, MPS, su2, u1
 from tentorch.networks import MPO, Hamiltonian
 from tentorch.networks.chain import chain_of_window
 from tentorch.tensors.tree import entered
@@ -36,13 +36,13 @@ def test_the_identity_operator_carries_the_norm_of_the_state_on_u1(length):
 
 
 @pytest.mark.parametrize('length', [4, 6])
-def test_the_identity_operator_carries_the_norm_of_the_state_on_ising(length):
-    '''The same on a charge whose fusion has two outcomes; the transfer of the state against the
+def test_the_identity_operator_carries_the_norm_of_the_state_on_su2(length):
+    '''The same on a group whose fusion has several outcomes; the transfer of the state against the
     operator does not yet carry a bond of several sectors past one site.'''
     pytest.xfail('the transfer of the state against the operator loses a bond of several sectors')
-    physical = Leg(ising, [(1,)], (1,))
-    state = _state(ising, physical, length)
-    assert state.expectation(Hamiltonian(ising, physical, length).build()) == pytest.approx(1.0, abs = 1e-10)
+    physical = Leg(su2, [(1,)], (1,))
+    state = _state(su2, physical, length)
+    assert state.expectation(Hamiltonian(su2, physical, length).build()) == pytest.approx(1.0, abs = 1e-10)
 
 
 @pytest.mark.parametrize('length', [2, 4])
@@ -53,17 +53,17 @@ def test_the_chain_of_the_identity_window_counts_its_bonds_on_u1(length):
     assert _state(u1, physical, length).expectation(operator) == pytest.approx(length - 1, abs = 1e-10)
 
 
-def test_the_chain_of_the_identity_window_counts_its_bonds_on_ising():
-    '''The same on Ising, at the shortest length the transfer already handles.'''
-    physical = Leg(ising, [(1,)], (1,))
-    operator = MPO(chain_of_window(ising, physical, _identity_pair(ising, physical), 2), physical, ising)
-    assert _state(ising, physical, 2).expectation(operator) == pytest.approx(1.0, abs = 1e-10)
+def test_the_chain_of_the_identity_window_counts_its_bonds_on_su2():
+    '''The same on SU(2), at the shortest length the transfer already handles.'''
+    physical = Leg(su2, [(1,)], (1,))
+    operator = MPO(chain_of_window(su2, physical, _identity_pair(su2, physical), 2), physical, su2)
+    assert _state(su2, physical, 2).expectation(operator) == pytest.approx(1.0, abs = 1e-10)
 
 
 @pytest.mark.parametrize('length', [4, 6])
-def test_the_chain_of_the_identity_window_counts_its_bonds_on_ising_above_two_sites(length):
+def test_the_chain_of_the_identity_window_counts_its_bonds_on_su2_above_two_sites(length):
     '''The same over more sites, waiting on the transfer.'''
     pytest.xfail('the transfer of the state against the operator loses a bond of several sectors')
-    physical = Leg(ising, [(1,)], (1,))
-    operator = MPO(chain_of_window(ising, physical, _identity_pair(ising, physical), length), physical, ising)
-    assert _state(ising, physical, length).expectation(operator) == pytest.approx(length - 1, abs = 1e-10)
+    physical = Leg(su2, [(1,)], (1,))
+    operator = MPO(chain_of_window(su2, physical, _identity_pair(su2, physical), length), physical, su2)
+    assert _state(su2, physical, length).expectation(operator) == pytest.approx(length - 1, abs = 1e-10)

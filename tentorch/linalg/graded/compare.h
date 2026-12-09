@@ -16,7 +16,7 @@ namespace sym
    * size and so is what a large entry is judged by.
    * @param atol The absolute tolerance, which bounds the error of an entry by a fixed size and so is
    * what an entry near zero is judged by.
-   * @return Whether the two tensors are over the same category, carry the same total charge, have
+   * @return Whether the two tensors are over the same group, carry the same total charge, have
    * the same legs on both sides, hold the same block keys with the same shapes, and satisfy
    * $|a - b| \le \text{atol} + \text{rtol}\,|b|$ entry by entry.
    * @details The two tolerances cover each other's blind spot: a relative bound alone calls every
@@ -30,7 +30,7 @@ namespace sym
    * @param second The second tensor; it holds the same legs on both sides as `first`.
    * @return $\sum_{\text{blocks}} \overline{a} \, b$, summed entry by entry over the blocks the two
    * tensors share; zero when they carry different total charges.
-   * @throws std::invalid_argument When the two do not sit over one category, or their legs differ.
+   * @throws std::invalid_argument When the two do not sit over one group, or their legs differ.
    * @details Both tensors hold the same trees over the same legs, and two different trees are
    * orthogonal, so one tree meets only itself and the scalar product is the sum over the entries of
    * the blocks.  A tree weighs the dimension of its root, $\|\text{tree}\|^2 = d_r$, which this sum

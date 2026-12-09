@@ -25,11 +25,11 @@ namespace sym
     };
 
     // The rows a side spans, in the order the layout gives them.
-    std::vector<Row> rows_of_side(const FusionCategory &category,
+    std::vector<Row> rows_of_side(const Group &group,
                                  const std::vector<Leg> &legs,
                                  const Sector &root)
     {
-      const SideLayout layout = layout_of(category, legs, root);
+      const SideLayout layout = layout_of(group, legs, root);
       std::vector<Row> rows;
       for (const FusionTree &tree : layout.trees)
       {
@@ -74,17 +74,17 @@ namespace sym
     }
 
     // One site of the chain, written entry by entry.
-    Tensor entered(const std::shared_ptr<const FusionCategory> &category,
+    Tensor entered(const std::shared_ptr<const Group> &group,
                    const std::vector<Leg> &codomain,
                    const std::vector<Leg> &domain,
                    const std::function<std::complex<double>(const FusionTree &, const std::vector<int64_t> &,
                                                             const FusionTree &, const std::vector<int64_t> &)> &entry)
     {
-      Tensor site(category, codomain, domain, category->trivial());
-      for (const BlockKey &key : block_keys(*category, codomain, domain, category->trivial()))
+      Tensor site(group, codomain, domain, group->trivial());
+      for (const BlockKey &key : block_keys(*group, codomain, domain, group->trivial()))
       {
-        const std::vector<Row> above = rows_of_side(*category, codomain, key.codomain);
-        const std::vector<Row> below = rows_of_side(*category, domain, key.domain);
+        const std::vector<Row> above = rows_of_side(*group, codomain, key.codomain);
+        const std::vector<Row> below = rows_of_side(*group, domain, key.domain);
         at::Tensor block = site.block(key.codomain, key.domain, key.copy);
         for (std::size_t row = 0; row < above.size(); ++row)
           for (std::size_t column = 0; column < below.size(); ++column)
@@ -109,9 +109,9 @@ namespace sym
   {
     if (window.nlegs() != 4)
       throw std::invalid_argument("a two site window needs four legs, not " + std::to_string(window.nlegs()));
-    const std::shared_ptr<const FusionCategory> category = window.cat();
-    const Leg physical = window.codomain()[0], mirror = physical.conj(), one = Leg::trivial(1, category);
-    const Sector &trivial = category->trivial();
+    const std::shared_ptr<const Group> group = window.cat();
+    const Leg physical = window.codomain()[0], mirror = physical.conj(), one = Leg::trivial(1, group);
+    const Sector &trivial = group->trivial();
     const std::map<Key, std::complex<double>> window_entries = entries_of(window);
 
     // Across the cut between the sites the operator carries the charge $q = o_1 \otimes \bar i_1$, and
@@ -119,7 +119,7 @@ namespace sym
     // is one block of the operator; its singular vectors are the channels the bond carries.
     std::vector<Sector> charges;
     for (const auto &[key, value] : window_entries)
-      for (const Outcome &outcome : category->outcomes(std::get<0>(key)[0], category->dual(std::get<2>(key)[0])))
+      for (const Outcome &outcome : group->outcomes(std::get<0>(key)[0], group->dual(std::get<2>(key)[0])))
         if (std::find(charges.begin(), charges.end(), outcome.sector) == charges.end())
           charges.push_back(outcome.sector);
     std::sort(charges.begin(), charges.end());
@@ -129,7 +129,7 @@ namespace sym
     std::map<Sector, Channel> channels;
     for (const Sector &charge : charges)
     {
-      const std::vector<Row> rows = rows_of_side(*category, {physical, mirror}, charge);
+      const std::vector<Row> rows = rows_of_side(*group, {physical, mirror}, charge);
       if (rows.empty()) continue;
       const int64_t size = static_cast<int64_t>(rows.size());
       std::map<std::tuple<Sector, Sector, int64_t, int64_t>, int64_t> at;
@@ -139,8 +139,8 @@ namespace sym
       for (int64_t row = 0; row < size; ++row)
         for (int64_t column = 0; column < size; ++column)
         {
-          const Sector &outside = rows[row].tree.sectors[0], &into = category->dual(rows[row].tree.sectors[1]);
-          const Sector &second = rows[column].tree.sectors[0], &other = category->dual(rows[column].tree.sectors[1]);
+          const Sector &outside = rows[row].tree.sectors[0], &into = group->dual(rows[row].tree.sectors[1]);
+          const Sector &second = rows[column].tree.sectors[0], &other = group->dual(rows[column].tree.sectors[1]);
           const auto found = window_entries.find(Key({outside, other}, {rows[row].copies[0], rows[column].copies[1]},
                                                       {into, second}, {rows[row].copies[1], rows[column].copies[0]}));
           if (found != window_entries.end())
@@ -163,13 +163,13 @@ namespace sym
     for (const auto &[charge, channel] : channels)
       blocks.push_back({charge, channel.multiplicity + (charge == trivial ? 2 : 0)});
     if (channels.find(trivial) == channels.end()) blocks.push_back({trivial, 2});
-    const Leg bond = Leg::from_blocks(category, blocks).first;
+    const Leg bond = Leg::from_blocks(group, blocks).first;
 
     // The two copies the trivial channel carries above its operator channels: copy 0 is the path on
     // which no window has started and copy 1 the path on which the window is closed. A non trivial
     // channel has no such copies, so the offset of a channel is two only in the trivial sector.
     const auto channel_of = [&](const Sector &charge, int64_t copy)
-    { return copy - (charge == category->trivial() ? 2 : 0); };
+    { return copy - (charge == group->trivial() ? 2 : 0); };
 
     // The entry of the first site factor, read at one tree of the site.
     const auto head_at = [&](const Sector &outside, const Sector &into, int64_t outside_copy, int64_t into_copy,
@@ -177,7 +177,7 @@ namespace sym
     {
       const auto found_channel = channels.find(charge);
       if (found_channel == channels.end()) return 0.0;
-      const auto found = found_channel->second.at.find({outside, category->dual(into), outside_copy, into_copy});
+      const auto found = found_channel->second.at.find({outside, group->dual(into), outside_copy, into_copy});
       if (found == found_channel->second.at.end()) return 0.0;
       return static_cast<std::complex<double>>(found_channel->second.left[found->second][channel].item<c10::complex<double>>());
     };
@@ -188,18 +188,18 @@ namespace sym
     {
       const auto found_channel = channels.find(charge);
       if (found_channel == channels.end()) return 0.0;
-      const auto found = found_channel->second.at.find({into, category->dual(outside), into_copy, outside_copy});
+      const auto found = found_channel->second.at.find({into, group->dual(outside), into_copy, outside_copy});
       if (found == found_channel->second.at.end()) return 0.0;
       return static_cast<std::complex<double>>(found_channel->second.right[channel][found->second].item<c10::complex<double>>());
     };
 
     // The first site starts a window or leaves the chain alone.
-    const Tensor head = entered(category, {one, physical}, {physical, bond},
+    const Tensor head = entered(group, {one, physical}, {physical, bond},
                                 [&](const FusionTree &out, const std::vector<int64_t> &out_copies,
                                     const FusionTree &in, const std::vector<int64_t> &in_copies)
                                 {
                                   const Sector &outside = out.sectors[1], &into = in.sectors[0];
-                                  if (in.sectors[1] == category->trivial() && in_copies[1] == 0)
+                                  if (in.sectors[1] == group->trivial() && in_copies[1] == 0)
                                     return std::complex<double>(outside == into && out_copies[1] == in_copies[0] ? 1.0 : 0.0);
                                   const int64_t channel = channel_of(in.sectors[1], in_copies[1]);
                                   if (channel < 0) return std::complex<double>(0.0);
@@ -208,23 +208,23 @@ namespace sym
 
     // A middle site starts a window, carries the path it is given, or closes a window. The bond on
     // the codomain side is the path coming in and the bond on the domain side the path going out.
-    const Tensor middle = entered(category, {bond, physical}, {physical, bond},
+    const Tensor middle = entered(group, {bond, physical}, {physical, bond},
                                   [&](const FusionTree &out, const std::vector<int64_t> &out_copies,
                                       const FusionTree &in, const std::vector<int64_t> &in_copies)
                                   {
                                     const bool same = out.sectors[1] == in.sectors[0] && out_copies[1] == in_copies[0];
                                     const Sector &from = out.sectors[0], &to = in.sectors[1];
-                                    if (from == category->trivial() && out_copies[0] == 0)
+                                    if (from == group->trivial() && out_copies[0] == 0)
                                     {
-                                      if (to == category->trivial() && in_copies[1] == 0) return std::complex<double>(same ? 1.0 : 0.0);
+                                      if (to == group->trivial() && in_copies[1] == 0) return std::complex<double>(same ? 1.0 : 0.0);
                                       const int64_t channel = channel_of(to, in_copies[1]);
                                       if (channel < 0) return std::complex<double>(0.0);
                                       return head_at(out.sectors[1], in.sectors[0], out_copies[1], in_copies[0], to, channel);
                                     }
-                                    if (from == category->trivial() && out_copies[0] == 1
-                                        && to == category->trivial() && in_copies[1] == 1)
+                                    if (from == group->trivial() && out_copies[0] == 1
+                                        && to == group->trivial() && in_copies[1] == 1)
                                       return std::complex<double>(same ? 1.0 : 0.0);
-                                    if (to == category->trivial() && in_copies[1] == 1)
+                                    if (to == group->trivial() && in_copies[1] == 1)
                                     {
                                       const int64_t channel = channel_of(from, out_copies[0]);
                                       if (channel < 0) return std::complex<double>(0.0);
@@ -234,13 +234,13 @@ namespace sym
                                   });
 
     // The last site closes a window, or carries a window already closed out of the chain.
-    const Tensor tail = entered(category, {bond, physical}, {physical, one},
+    const Tensor tail = entered(group, {bond, physical}, {physical, one},
                                 [&](const FusionTree &out, const std::vector<int64_t> &out_copies,
                                     const FusionTree &in, const std::vector<int64_t> &in_copies)
                                 {
                                   const bool same = out.sectors[1] == in.sectors[0] && out_copies[1] == in_copies[0];
                                   const Sector &charge = out.sectors[0];
-                                  if (charge == category->trivial() && out_copies[0] == 1) return std::complex<double>(same ? 1.0 : 0.0);
+                                  if (charge == group->trivial() && out_copies[0] == 1) return std::complex<double>(same ? 1.0 : 0.0);
                                   const int64_t channel = channel_of(charge, out_copies[0]);
                                   if (channel < 0) return std::complex<double>(0.0);
                                   return tail_at(charge, channel, in.sectors[0], out.sectors[1], in_copies[0], out_copies[1]);

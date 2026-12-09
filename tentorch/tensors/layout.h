@@ -45,12 +45,12 @@ namespace sym
 
   /**
    * @brief The layout of one side of a block.
-   * @param category The category.
+   * @param group The group.
    * @param legs The legs of the side, in order.
    * @param root The sector the trees of the side couple to.
    * @return The trees that couple to `root` and where each one starts.
    */
-  SideLayout layout_of(const FusionCategory &category,
+  SideLayout layout_of(const Group &group,
                        const std::vector<Leg> &legs,
                        const Sector &root);
 
@@ -80,7 +80,7 @@ namespace sym
 
   /**
    * @brief The block keys of a tensor.
-   * @param category The category.
+   * @param group The group.
    * @param codomain The legs of the codomain, in order.
    * @param domain The legs of the domain, in order.
    * @param qtotal The charge the tensor as a whole carries.
@@ -90,7 +90,7 @@ namespace sym
    * contributes, so the domain root is already the dual of the charge the domain space carries, and
    * a pair closes to $q$ exactly when the two roots fuse to it.
    */
-  std::vector<BlockKey> block_keys(const FusionCategory &category,
+  std::vector<BlockKey> block_keys(const Group &group,
                                    const std::vector<Leg> &codomain,
                                    const std::vector<Leg> &domain,
                                    const Sector &qtotal);
@@ -108,12 +108,12 @@ namespace sym
 
     /**
      * @brief The layout of one side at one root.
-     * @param category The category.
+     * @param group The group.
      * @param legs The legs of the side, in order.
      * @param root The sector the trees of the side couple to.
      * @return The trees that couple to `root`, and where each one starts.
      */
-    virtual const SideLayout &side(const FusionCategory &category,
+    virtual const SideLayout &side(const Group &group,
                                   const std::vector<Leg> &legs,
                                   const Sector &root) const = 0;
   };

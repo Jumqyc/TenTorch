@@ -21,61 +21,55 @@ class Outcome:
 
     def __repr__(self) -> str: ...
 
-class FusionCategory:
-    '''A fusion category: the sectors, how they fuse and the symbols that recouple them.'''
+class Group:
+    """A compact group: the sectors, how they fuse, and the Clebsch-Gordan tensor of one vertex.
+
+    The Clebsch-Gordan tensor is the only symbol the group states; every tree basis and every
+    recoupling weight the engine uses is built from it.
+    """
 
     name: str
     dtype: torch.dtype
     device: torch.device
 
     def outcomes(self, a: Sector, b: Sector) -> list[Outcome]:
-        '''The sectors `a` and `b` fuse to, with their multiplicities.'''
+        """The sectors `a` and `b` fuse to, with their multiplicities."""
         ...
 
     def n_symbol(self, a: Sector, b: Sector, c: Sector) -> int:
-        '''The multiplicity of `c` in the fusion of `a` and `b`.'''
+        """The multiplicity of `c` in the fusion of `a` and `b`."""
         ...
 
     def can_fuse_to(self, a: Sector, b: Sector, c: Sector) -> bool:
-        '''Whether `a` and `b` fuse to `c`.'''
+        """Whether `a` and `b` fuse to `c`."""
         ...
 
-    def F_symbol(self, a: Sector, b: Sector, c: Sector, d: Sector) -> torch.Tensor:
-        '''The recoupling matrix of the four sectors, over the outcomes of the pairs.'''
-        ...
+    def clebsch_gordan(self, a: Sector, b: Sector, c: Sector, copy: int) -> torch.Tensor:
+        """The Clebsch-Gordan tensor of the vertex `a` times `b` to `c`, one copy of it.
 
-    def R_symbol(self, b: Sector, c: Sector) -> torch.Tensor:
-        '''The braiding matrix of the two sectors.'''
+        The tensor has shape (dim a, dim b, dim c), couples `a` and `b` into `c`, and is an
+        isometry onto the coupled sector; two copies are orthogonal.
+        """
         ...
 
     def q_dim(self, a: Sector) -> float:
-        '''The quantum dimension of the sector.'''
+        """The quantum dimension of the sector, the dimension of its representation space."""
         ...
 
     def dual(self, a: Sector) -> Sector:
-        '''The charge of the conjugate sector.'''
+        """The charge of the conjugate sector."""
         ...
 
     def frobenius_schur_sign(self, a: Sector) -> float:
-        '''The Frobenius-Schur sign of the sector, `+1` or `-1`.'''
+        """The Frobenius-Schur sign of the sector, `+1` or `-1`."""
         ...
 
     def trivial(self) -> Sector:
-        '''The charge of the trivial sector.'''
+        """The charge of the trivial sector."""
         ...
 
     def clear_cache(self) -> None:
-        '''Drop the fusion table and the vertex table this category keeps.'''
-        ...
-
-class Group(FusionCategory):
-    '''
-    A category whose sectors are the irreps of a group, so a vertex can be dressed with its
-    Clebsch-Gordan coefficients.
-    '''
-
-    def clebsch_gordan(self, a: Sector, b: Sector, c: Sector, copy: int) -> torch.Tensor:
-        '''The Clebsch-Gordan matrix of the fusion `a` times `b` to `c`, one copy of it.'''
+        """Drop the fusion table and the vertex table this group keeps."""
         ...
 
 class AbelianGroup(Group):
@@ -111,32 +105,26 @@ class SU3Symmetry(Group):
 
     def __init__(self) -> None: ...
 
-class FibonacciCategory(FusionCategory):
-    '''The Fibonacci category: the trivial sector and one of quantum dimension the golden ratio.'''
-
-    def __init__(self) -> None: ...
-
 class Leg:
     '''A direct sum of sectors, each with a number of multiplets.'''
 
-    def __init__(self, cat: FusionCategory, sectors: Sequence[Sector],
+    def __init__(self, cat: Group, sectors: Sequence[Sector],
                  multiplicities: Sequence[int]) -> None: ...
 
-    cat: FusionCategory
+    cat: Group
     sectors: list[Sector]
     multiplicities: list[int]
 
     def __eq__(self, other: object) -> bool: ...
     def __ne__(self, other: object) -> bool: ...
-    def __hash__(self) -> int: ...
 
     @staticmethod
-    def trivial(multiplets: int, cat: FusionCategory) -> Leg:
+    def trivial(multiplets: int, cat: Group) -> Leg:
         '''A leg of one sector, the trivial one, with `multiplets` multiplets.'''
         ...
 
     @staticmethod
-    def from_blocks(cat: FusionCategory,
+    def from_blocks(cat: Group,
                     entries: Sequence[tuple[Sector, int]]) -> tuple[Leg, list[int]]:
         '''A leg of the given blocks, with where each entry landed once the sectors are sorted.'''
         ...
@@ -187,7 +175,6 @@ class FusionTree:
 
     def __eq__(self, other: object) -> bool: ...
     def __ne__(self, other: object) -> bool: ...
-    def __hash__(self) -> int: ...
 
 class BlockKey:
     '''The two roots and the copy that name one block of a tensor.'''
@@ -206,11 +193,11 @@ class BlockKey:
 class Tensor:
     '''A tensor in the tree basis: one dense matrix per block.'''
 
-    def __init__(self, cat: FusionCategory, codomain: Sequence[Leg], domain: Sequence[Leg],
+    def __init__(self, cat: Group, codomain: Sequence[Leg], domain: Sequence[Leg],
                  qtotal: Sector, dtype: Optional[torch.dtype] = ...,
                  device: Optional[torch.device] = ...) -> None: ...
 
-    cat: FusionCategory
+    cat: Group
     codomain: list[Leg]
     domain: list[Leg]
     qtotal: Sector
@@ -218,14 +205,14 @@ class Tensor:
     device: torch.device
 
     @staticmethod
-    def from_tuple(cat: FusionCategory, codomain: Sequence[Leg], domain: Sequence[Leg],
+    def from_tuple(cat: Group, codomain: Sequence[Leg], domain: Sequence[Leg],
                    qtotal: Sector,
                    blocks: Optional[dict[BlockKey, torch.Tensor]] = ...) -> Tensor:
         '''A tensor from its legs and its blocks; a block left out stays zero.'''
         ...
 
     @staticmethod
-    def random(cat: FusionCategory, codomain: Sequence[Leg], domain: Sequence[Leg],
+    def random(cat: Group, codomain: Sequence[Leg], domain: Sequence[Leg],
                qtotal: Sector) -> Tensor:
         '''A tensor with every block drawn from the standard normal distribution.'''
         ...
@@ -254,33 +241,14 @@ class Tensor:
         '''A copy that shares no storage with this tensor.'''
         ...
 
-    @overload
-    def recut(self, above: Sequence[int]) -> Tensor:
-        '''The same tensor with the named legs on the codomain, in that order; the other legs keep
-        the order the folds leave them in on the domain.'''
-        ...
+    def layout(self, above: Sequence[int], below: Sequence[int]) -> Tensor:
+        """The same tensor read with the named legs on the codomain and the domain, in those orders.
 
-    @overload
-    def recut(self, above: Sequence[int], below: Sequence[int]) -> Tensor:
-        '''The same tensor with the legs the two lists name on the codomain and the domain; the two
-        lists together name every leg once, the value and total charge do not change, and the two
-        lists hold the legs in the cyclic order the tensor already has them in.'''
-        ...
-
-    def permute(self, above: Sequence[int], below: Sequence[int]) -> Tensor:
-        '''The same tensor with the legs the two lists name on the codomain and the domain, in those
-        orders; a leg that moves past another is braided, at one crossing each.'''
-        ...
-
-    def rotate(self, steps: int) -> Tensor:
-        '''The same tensor with the boundary opened `steps` places further on, the cut width
-        unchanged; turning the opening costs one recoupling per place and braids nothing.'''
-        ...
-
-    def transpose(self, above: Sequence[int], below: Sequence[int]) -> Tensor:
-        '''The same tensor with the legs the two lists name on the codomain and the domain, in those
-        orders; a leg that changes side is bent through its duality and two legs that trade places
-        are recoupled, with no braid, so reading a tensor one way and back returns it.'''
+        The two lists name every leg exactly once.  A leg that changes side is bent through its
+        duality, and two legs that trade places are re-expressed in the recoupled tree, one
+        associator per exchange; a group states no braid, so no phase enters and the layout is its
+        own inverse.
+        """
         ...
 
     def to_tuple(self) -> tuple[list[Leg], list[Leg], Sector, dict[BlockKey, torch.Tensor]]:
@@ -309,19 +277,19 @@ class Tensor:
 
     def __repr__(self) -> str: ...
 
-def validate(category: FusionCategory, tree: FusionTree) -> None:
-    '''Raise when the tree does not fuse the way the category allows.'''
+def validate(group: Group, tree: FusionTree) -> None:
+    '''Raise when the tree does not fuse the way the group allows.'''
     ...
 
-def reachable_charges(category: FusionCategory, legs: Sequence[Leg]) -> list[Sector]:
+def reachable_charges(group: Group, legs: Sequence[Leg]) -> list[Sector]:
     '''The charges the legs fuse to.'''
     ...
 
-def fusion_trees(category: FusionCategory, legs: Sequence[Leg], coupled: Sector) -> list[FusionTree]:
+def fusion_trees(group: Group, legs: Sequence[Leg], coupled: Sector) -> list[FusionTree]:
     '''Every tree over the legs that fuses to the coupled charge.'''
     ...
 
-def block_keys(category: FusionCategory, codomain: Sequence[Leg], domain: Sequence[Leg],
+def block_keys(group: Group, codomain: Sequence[Leg], domain: Sequence[Leg],
                qtotal: Sector) -> list[BlockKey]:
     '''The key of every block a tensor over those legs and that charge holds.'''
     ...
@@ -418,6 +386,17 @@ def rq(tensor: Tensor, left: Optional[Sequence[int]] = ...,
     order the boundary runs; naming both names the cut.'''
     ...
 
+class WindowChain:
+    '''The three sites of the chain that places a two site window on every bond.'''
+
+    head: Tensor
+    middle: Tensor
+    tail: Tensor
+
+def window_chain(window: Tensor) -> WindowChain:
+    '''The head, middle and tail sites of the chain that places `window` on every bond.'''
+    ...
+
 def clear_caches() -> None:
     '''Drop every table and cache the engine keeps.'''
     ...
@@ -431,4 +410,3 @@ u1: U1Symmetry
 fermion_parity: FermionParity
 su2: SU2Symmetry
 su3: SU3Symmetry
-fibonacci: FibonacciCategory

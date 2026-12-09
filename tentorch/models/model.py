@@ -1,7 +1,7 @@
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Optional
 
-from tentorch._ext import FusionCategory, Leg, Sector, u1
+from tentorch._ext import Group, Leg, Sector, u1
 
 if TYPE_CHECKING:
     from tentorch.networks.mpo import MPO
@@ -16,7 +16,7 @@ class Model:
     Args:
       length: the number of sites.
       coupling: the coefficient in front of every nearest neighbour term of the default operator.
-      cat: the category of the charges.
+      cat: the group of the charges.
       physical: the physical leg of one site, the leg of the operator when it is None.
       sector: the charge of the state, the trivial charge when it is None.
       state: the state the last run left behind, and None before one runs.
@@ -26,7 +26,7 @@ class Model:
 
     length: int
     coupling: complex = 1.0
-    cat: FusionCategory = u1
+    cat: Group = u1
     physical: Optional[Leg] = None
     sector: Optional[Sector] = None
     state: Optional['MPS'] = None

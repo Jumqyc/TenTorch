@@ -8,17 +8,17 @@ $$H = \sum_i \vec S_i \cdot \vec S_{i+1}
 
 from typing import Optional
 
-from tentorch._ext import FusionCategory, FusionTree, Leg, Tensor
+from tentorch._ext import Group, FusionTree, Leg, Tensor
 from tentorch.networks.mpo import Hamiltonian, MPO
 from tentorch.symmetry import NoSymmetry
 from tentorch.tensors.tree import entered
 
 
-def _spin(cat: FusionCategory, sector: object, copy: int) -> int:
+def _spin(cat: Group, sector: object, copy: int) -> int:
     '''
     The spin a block of the physical leg stands for.
     Args:
-      cat: the category of the leg, whose sectors are the charge $2 S^z$ or a single sector whose
+      cat: the group of the leg, whose sectors are the charge $2 S^z$ or a single sector whose
         copies are the spin.
       sector: the sector of the physical leg.
       copy: the copy of that sector, which tells the spins apart when the sector does not.
@@ -30,11 +30,11 @@ def _spin(cat: FusionCategory, sector: object, copy: int) -> int:
     return 1 if sector[0] > 0 else -1
 
 
-def _window(cat: FusionCategory, physical: Leg) -> Tensor:
+def _window(cat: Group, physical: Leg) -> Tensor:
     r'''
     The operator of one bond, $\vec S_1 \cdot \vec S_2$, over the physical legs of its two sites.
     Args:
-      cat: the category of the legs.
+      cat: the group of the legs.
       physical: the physical leg of one site.
     Returns:
       The tensor, over the codomain (out, out) and the domain (in, in) of the two sites.
@@ -68,11 +68,11 @@ def _lowering(out: int, into: int) -> float:
     return 1.0 if out < into else 0.0
 
 
-def _default_physical(cat: FusionCategory) -> Leg:
+def _default_physical(cat: Group) -> Leg:
     '''
     The physical leg of a spin half site.
     Args:
-      cat: the category of the leg, whose sectors are the charge $2 S^z$ or a single sector whose
+      cat: the group of the leg, whose sectors are the charge $2 S^z$ or a single sector whose
         copies are the spin.
     Returns:
       The leg, with the two spins either as two sectors or as two copies of one.
@@ -82,15 +82,15 @@ def _default_physical(cat: FusionCategory) -> Leg:
     return Leg(cat, [(1,), (-1,)], (1, 1))
 
 
-def heisenberg(cat: FusionCategory, length: int, coupling: float = 1.0,
+def heisenberg(cat: Group, length: int, coupling: float = 1.0,
                physical: Optional[Leg] = None) -> MPO:
     '''
     The nearest neighbour Heisenberg chain.
     Args:
-      cat: the category of the legs.
+      cat: the group of the legs.
       length: the number of sites.
       coupling: the coefficient in front of every bond term.
-      physical: the physical leg of one site; the one of the category when omitted.
+      physical: the physical leg of one site; the one of the group when omitted.
     Returns:
       The operator, whose virtual leg carries the rows of the bond operator's Schmidt decomposition.
     Raises:

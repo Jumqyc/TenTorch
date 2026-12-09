@@ -15,10 +15,10 @@ namespace sym
     return found - sectors.begin();
   }
 
-  SideLayout layout_of(const FusionCategory &category, const std::vector<Leg> &legs, const Sector &root)
+  SideLayout layout_of(const Group &group, const std::vector<Leg> &legs, const Sector &root)
   {
     SideLayout layout;
-    layout.trees = fusion_trees(category, legs, root);
+    layout.trees = fusion_trees(group, legs, root);
     layout.offsets.push_back(0);
     for (const FusionTree &tree : layout.trees)
     {
@@ -31,17 +31,17 @@ namespace sym
     return layout;
   }
 
-  std::vector<BlockKey> block_keys(const FusionCategory &category,
+  std::vector<BlockKey> block_keys(const Group &group,
                                    const std::vector<Leg> &codomain,
                                    const std::vector<Leg> &domain,
                                    const Sector &qtotal)
   {
-    const std::vector<Sector> out_roots = reachable_charges(category, codomain);
-    const std::vector<Sector> in_roots = reachable_charges(category, domain);
+    const std::vector<Sector> out_roots = reachable_charges(group, codomain);
+    const std::vector<Sector> in_roots = reachable_charges(group, domain);
     std::vector<BlockKey> keys;
     for (const Sector &r : out_roots)
       for (const Sector &s : in_roots)
-        for (int64_t copy = 0; copy < category.n_symbol(r, category.dual(s), qtotal); ++copy)
+        for (int64_t copy = 0; copy < group.n_symbol(r, group.dual(s), qtotal); ++copy)
           keys.push_back(BlockKey{r, s, copy});
     return keys;
   }

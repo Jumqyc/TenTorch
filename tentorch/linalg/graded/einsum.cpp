@@ -58,25 +58,6 @@ namespace sym
       return std::find(labels.begin(), labels.end(), label) != labels.end();
     }
 
-    // The boundary a tensor holds, as leg numbers: the codomain in its order, then the domain
-    // reversed, which is the cycle the legs sit on.
-    std::vector<int64_t> boundary_of(const int64_t height, const int64_t total)
-    {
-      std::vector<int64_t> boundary(static_cast<size_t>(total));
-      for (int64_t at = 0; at < total; ++at) boundary.at(static_cast<size_t>(at)) = at;
-      std::reverse(boundary.begin() + height, boundary.end());
-      return boundary;
-    }
-
-    // The reading a placement asks for, as leg numbers: the legs above in their order, then the legs
-    // below reversed.
-    std::vector<int64_t> reading_of(const std::vector<int64_t> &above, const std::vector<int64_t> &below)
-    {
-      std::vector<int64_t> reading = above;
-      reading.insert(reading.end(), below.rbegin(), below.rend());
-      return reading;
-    }
-
     // The tensor with every leg the equation sums left where it sits and every leg it keeps on the
     // side its case declares, together with the labels in the order the legs then read them.  A
     // summed leg is paired with the leg it meets in the other operand, so which side it takes is the
@@ -98,44 +79,7 @@ namespace sym
       std::vector<std::string> labels;
       for (const int64_t leg : above) labels.push_back(side.labels.at(static_cast<size_t>(leg)));
       for (const int64_t leg : below) labels.push_back(side.labels.at(static_cast<size_t>(leg)));
-      // A boundary is a cycle, so a reading that only opens it at another leg asks for no braid: the
-      // legs keep the places they hold on the cycle and the fusion trees are traded for the ones the
-      // new opening leaves, which is `rotate` and costs $F$ alone.  A placement that only turns the
-      // cut is cheaper still and is taken first.  A reading the boundary does not hold in that order
-      // would have to move one leg past another, which is a braid; a contraction never asks for one.
-      const std::vector<int64_t> wanted = reading_of(above, below);
-      const std::vector<int64_t> boundary = boundary_of(codomain, total);
-      if (wanted == boundary_of(static_cast<int64_t>(above.size()), total))
-        return {tensor.recut(above, below), std::move(labels)};
-      int64_t shift = -1;
-      for (int64_t at = 0; at < total && shift < 0; ++at)
-      {
-        bool same = true;
-        for (int64_t leg = 0; leg < total && same; ++leg)
-          same = wanted.at(static_cast<size_t>(leg)) == boundary.at(static_cast<size_t>((leg + at) % total));
-        if (same) shift = at;
-      }
-      if (shift < 0)
-        throw std::invalid_argument("the legs the equation places do not stand in the order the boundary "
-                                    "of the tensor holds them in, and reaching that order means two "
-                                    "strands pass each other, which is a braid and not a contraction");
-      Tensor laid = tensor.rotate(shift);
-      // The rotated tensor lists its legs from its own start, so the legs the placement names are
-      // found at the places the rotated boundary gives them.
-      std::vector<int64_t> place(static_cast<size_t>(total));
-      for (int64_t at = 0; at < total; ++at)
-        place.at(static_cast<size_t>(boundary.at(static_cast<size_t>(at)))) = at;
-      const int64_t height = ((codomain - shift) % total + total) % total;
-      const auto position = [&](const int64_t leg)
-      {
-        const int64_t at = (place.at(static_cast<size_t>(leg)) - shift + total) % total;
-        return at < height ? at : height + (total - 1 - at);
-      };
-      std::vector<int64_t> moved_above;
-      std::vector<int64_t> moved_below;
-      for (const int64_t leg : above) moved_above.push_back(position(leg));
-      for (const int64_t leg : below) moved_below.push_back(position(leg));
-      return {laid.recut(moved_above, moved_below), std::move(labels)};
+      return {tensor.layout(above, below), std::move(labels)};
     }
 
     // Where a tree sits in the layout of its own root; the layouts list the trees in a fixed order.
@@ -152,7 +96,7 @@ namespace sym
     // more than one charge, so the sum can leave more than one tensor, one per charge it reaches.
     std::vector<std::pair<Sector, Tensor>> partial_trace(const Tensor &tensor)
     {
-      const std::shared_ptr<const FusionCategory> cat = tensor.cat();
+      const std::shared_ptr<const Group> cat = tensor.cat();
       const Sector qtotal = tensor.qtotal();
       const std::vector<Leg> out_codomain(tensor.codomain().begin(), tensor.codomain().end() - 1);
       const std::vector<Leg> out_domain(tensor.domain().begin(), tensor.domain().end() - 1);
@@ -217,7 +161,7 @@ namespace sym
     }
 
     // The number of components of a leg, which is the size its label contributes to a tensor.
-    double leg_size(const FusionCategory &cat, const Leg &leg)
+    double leg_size(const Group &cat, const Leg &leg)
     {
       double out = 0;
       for (int64_t block = 0; block < leg.nblocks(); ++block)
@@ -367,7 +311,7 @@ namespace sym
                                 const std::vector<std::string> &right_labels)
     {
       // The sectors the two charges can close to, each listed once.
-      const auto closings_of = [](const FusionCategory &cat, const Sector &first, const Sector &second)
+      const auto closings_of = [](const Group &cat, const Sector &first, const Sector &second)
       {
         std::vector<Sector> out;
         for (const Outcome &outcome : cat.outcomes(first, second))
@@ -429,7 +373,7 @@ namespace sym
       for (size_t at = 0; at < output.labels.size(); ++at)
         (output.above.at(at) ? above : below).push_back(position_of(labels, output.labels.at(at)));
       std::vector<Tensor> out;
-      for (Tensor &state : states) out.push_back(state.transpose(above, below));
+      for (Tensor &state : states) out.push_back(state.layout(above, below));
       return out;
     }
 
@@ -484,7 +428,7 @@ namespace sym
           below.push_back(below_leg);
           std::vector<Tensor> traced;
           for (const Tensor &alternative : alternatives)
-            for (auto &answer : partial_trace(alternative.transpose(above, below)))
+            for (auto &answer : partial_trace(alternative.layout(above, below)))
               traced.push_back(std::move(answer.second));
           alternatives = std::move(traced);
           labels.erase(labels.begin() + second);
@@ -524,11 +468,11 @@ namespace sym
       throw std::invalid_argument("the equation '" + spec + "' names " +
                                   std::to_string(groups.size()) + " operands but got " +
                                   std::to_string(operands.size()));
-    const FusionCategory &cat = *operands.front().cat();
+    const Group &cat = *operands.front().cat();
     for (size_t at = 0; at < operands.size(); ++at)
     {
       if (!same_group(*operands.at(at).cat(), cat))
-        throw std::invalid_argument("an einsum needs every operand over one category");
+        throw std::invalid_argument("an einsum needs every operand over one group");
       if (groups.at(at).labels.size() != static_cast<size_t>(operands.at(at).nlegs()))
         throw std::invalid_argument("the group " + std::to_string(at) + " of '" + spec +
                                     "' names " + std::to_string(groups.at(at).labels.size()) +
@@ -561,7 +505,6 @@ namespace sym
       if (std::count(seen.begin(), seen.end(), label) != 1)
         throw std::invalid_argument("the output label '" + label + "' of '" + spec +
                                     "' does not name a leg of the operands");
-
     // Every leg the equation keeps takes the side its case declares, and every leg it sums keeps the
     // side it already has: the two legs of a sum are paired through the contraction, so one of them
     // has to change side anyway and the case cannot say which.

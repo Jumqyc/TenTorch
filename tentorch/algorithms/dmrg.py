@@ -1,4 +1,4 @@
-from typing import Literal, Optional
+from typing import Literal
 
 import torch
 
@@ -122,7 +122,7 @@ class DMRG:
         left, values, right = svd(vector, self.max_bond_dim, self.svd_tol, factor)
         # the split leaves the new bond ahead of the physical leg, and a site reads
         # (bond, physical | bond)
-        self.state.tensors[at], self.state.tensors[at + 1] = left, right.recut([0, 2])
+        self.state.tensors[at], self.state.tensors[at + 1] = left, right.layout([0, 2], [1])
         self.center = at + 1 if direction == 'right' else at
         # the block entries carry the tree basis, not the state norm, so the centre is gauged back
         self.state.normalize()

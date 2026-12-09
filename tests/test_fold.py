@@ -1,5 +1,6 @@
-'''Reading a tensor along a bond that carries a charge: a leg that crosses the cut meets the dual space,
-which the trees of the side it lands on close on, so the entries travel with it.'''
+'''Reading a tensor along a bond that carries a charge: a leg that crosses the cut meets the dual
+space, which the trees of the side it lands on close on, so the entries travel with it.
+'''
 import pytest
 
 from tentorch import Leg, u1
@@ -27,7 +28,7 @@ def test_a_trivial_bond_keeps_its_norm(above):
     '''Reading a tensor along a trivial domain bond leaves the norm where it was.'''
     tensor = _site(Leg(u1, [(0,)], (1,)))
     below = [at for at in range(3) if at not in above]
-    moved = tensor.permute(above, below)
+    moved = tensor.layout(above, below)
     assert inner(moved, moved) == pytest.approx(inner(tensor, tensor))
 
 
@@ -36,5 +37,5 @@ def test_a_charged_bond_keeps_its_norm(above):
     '''Reading a tensor along a charged domain bond leaves the norm where it was.'''
     tensor = _site(Leg(u1, [(2,)], (1,)))
     below = [at for at in range(3) if at not in above]
-    moved = tensor.permute(above, below)
+    moved = tensor.layout(above, below)
     assert inner(moved, moved) == pytest.approx(inner(tensor, tensor))

@@ -15,9 +15,7 @@
 #include "../linalg/graded/svd.h"
 #include "../tensors/window.h"
 #include "../symmetry/cat/abelian/abelian.h"
-#include "../symmetry/cat/fibonacci/fibonacci.h"
-#include "../symmetry/cat/ising/ising.h"
-#include "../symmetry/cat/group.h"
+#include "../symmetry/cat/cat.h"
 #include "../symmetry/cat/su2/su2.h"
 #include "../symmetry/cat/su3/su3.h"
 #include "../symmetry/tree/tree.h"
@@ -130,13 +128,13 @@ namespace sym
     }
 
     // A tensor holding the given blocks, every other block zero.
-    Tensor from_blocks(std::shared_ptr<FusionCategory> cat,
+    Tensor from_blocks(std::shared_ptr<Group> cat,
                        const std::vector<Leg> &codomain,
                        const std::vector<Leg> &domain,
                        const Sector &qtotal,
                        const py::object &blocks)
     {
-      Tensor out(std::shared_ptr<const FusionCategory>(std::move(cat)), codomain, domain, qtotal);
+      Tensor out(std::shared_ptr<const Group>(std::move(cat)), codomain, domain, qtotal);
       if (blocks.is_none()) return out;
       for (const auto &item : py::cast<py::dict>(blocks))
       {
@@ -155,17 +153,17 @@ namespace sym
 
     // A tensor whose blocks are drawn from the generator, so a caller seeds `torch` and gets a
     // reproducible one.
-    Tensor random_tensor(std::shared_ptr<FusionCategory> cat,
+    Tensor random_tensor(std::shared_ptr<Group> cat,
                          const std::vector<Leg> &codomain,
                          const std::vector<Leg> &domain,
                          const Sector &qtotal)
     {
-      Tensor out(std::shared_ptr<const FusionCategory>(std::move(cat)), codomain, domain, qtotal);
+      Tensor out(std::shared_ptr<const Group>(std::move(cat)), codomain, domain, qtotal);
       for (const BlockKey &key : out.keys()) out.block(key.codomain, key.domain, key.copy).normal_();
       return out;
     }
 
-    void bind_category(py::module_ &m)
+    void bind_group(py::module_ &m)
     {
       py::class_<Outcome>(m, "Outcome")
           .def_readonly("sector", &Outcome::sector)
@@ -173,48 +171,45 @@ namespace sym
           .def("__repr__", [](const Outcome &outcome)
                { return "Outcome(" + render(outcome.sector) + ", " + std::to_string(outcome.multiplicity) + ")"; });
 
-      py::class_<FusionCategory, std::shared_ptr<FusionCategory>>(m, "FusionCategory")
-          .def_property_readonly("name", &FusionCategory::name)
-          .def("outcomes", &FusionCategory::outcomes, py::arg("a"), py::arg("b"))
-          .def("n_symbol", &FusionCategory::n_symbol, py::arg("a"), py::arg("b"), py::arg("c"))
-          .def("can_fuse_to", &FusionCategory::can_fuse_to, py::arg("a"), py::arg("b"), py::arg("c"))
-          .def("F_symbol", &FusionCategory::F_symbol, py::arg("a"), py::arg("b"), py::arg("c"), py::arg("d"))
-          .def("R_symbol", &FusionCategory::R_symbol, py::arg("b"), py::arg("c"))
-          .def("q_dim", &FusionCategory::q_dim, py::arg("a"))
-          .def("dual", &FusionCategory::dual, py::arg("a"))
-          .def("frobenius_schur_sign", &FusionCategory::frobenius_schur_sign, py::arg("a"))
-          .def("trivial", &FusionCategory::trivial)
-          .def_property_readonly("dtype", &FusionCategory::dtype)
-          .def_property_readonly("device", &FusionCategory::device)
-          .def("clear_cache", &FusionCategory::clear_cache);
+      py::classh<Group>(m, "Group")
+          .def_property_readonly("name", &Group::name)
+          .def("outcomes", &Group::outcomes, py::arg("a"), py::arg("b"))
+          .def("n_symbol", &Group::n_symbol, py::arg("a"), py::arg("b"), py::arg("c"))
+          .def("can_fuse_to", &Group::can_fuse_to, py::arg("a"), py::arg("b"), py::arg("c"))
+          .def("clebsch_gordan", &Group::clebsch_gordan, py::arg("a"), py::arg("b"), py::arg("c"),
+               py::arg("copy"))
+          .def("q_dim", &Group::q_dim, py::arg("a"))
+          .def("dual", &Group::dual, py::arg("a"))
+          .def("frobenius_schur_sign", &Group::frobenius_schur_sign, py::arg("a"))
+          .def("trivial", &Group::trivial)
+          .def_property_readonly("dtype", &Group::dtype)
+          .def_property_readonly("device", &Group::device)
+          .def("clear_cache", &Group::clear_cache);
     }
 
     void bind_tree(py::module_ &m)
     {
       py::class_<Leg>(m, "Leg")
-          .def(py::init([](std::shared_ptr<FusionCategory> cat, std::vector<Sector> sectors,
+          .def(py::init([](std::shared_ptr<Group> cat, std::vector<Sector> sectors,
                            std::vector<int64_t> multiplicities)
-                        { return Leg(std::shared_ptr<const FusionCategory>(std::move(cat)), std::move(sectors),
+                        { return Leg(std::shared_ptr<const Group>(std::move(cat)), std::move(sectors),
                                      std::move(multiplicities)); }),
                py::arg("cat"), py::arg("sectors"), py::arg("multiplicities"))
           .def_static("trivial", &Leg::trivial, py::arg("multiplets"), py::arg("cat"))
           .def_static("from_blocks", &Leg::from_blocks, py::arg("cat"), py::arg("entries"))
           .def_property_readonly("cat",
                                  [](const Leg &leg)
-                                 { return std::const_pointer_cast<FusionCategory>(leg.cat()); })
+                                 { return std::const_pointer_cast<Group>(leg.cat()); })
           .def_property_readonly("sectors", &Leg::sectors)
           .def_property_readonly("multiplicities", &Leg::multiplicities)
           .def("nblocks", &Leg::nblocks)
           .def("sector", &Leg::sector, py::arg("block"))
           .def("multiplicity", &Leg::multiplicity, py::arg("block"))
           .def("multiplets", &Leg::multiplets)
-          .def("fuse", &Leg::fuse, py::arg("other"))
           .def("conj", &Leg::conj)
-          .def("capped", &Leg::capped, py::arg("max_multiplets"))
           .def("__repr__", &leg_repr)
           .def("__eq__", &Leg::operator==, py::is_operator())
-          .def("__ne__", &Leg::operator!=, py::is_operator())
-          .def("__hash__", &Leg::hash);
+          .def("__ne__", &Leg::operator!=, py::is_operator());
 
       py::class_<FusionTree>(m, "FusionTree")
           .def_readonly("sectors", &FusionTree::sectors)
@@ -225,12 +220,11 @@ namespace sym
           .def("chain", &FusionTree::chain)
           .def("__repr__", &tree_repr)
           .def("__eq__", &FusionTree::operator==, py::is_operator())
-          .def("__ne__", &FusionTree::operator!=, py::is_operator())
-          .def("__hash__", &FusionTree::hash);
+          .def("__ne__", &FusionTree::operator!=, py::is_operator());
 
-      m.def("validate", &validate, py::arg("category"), py::arg("tree"));
-      m.def("reachable_charges", &reachable_charges, py::arg("category"), py::arg("legs"));
-      m.def("fusion_trees", &fusion_trees, py::arg("category"), py::arg("legs"), py::arg("coupled"));
+      m.def("validate", &validate, py::arg("group"), py::arg("tree"));
+      m.def("reachable_charges", &reachable_charges, py::arg("group"), py::arg("legs"));
+      m.def("fusion_trees", &fusion_trees, py::arg("group"), py::arg("legs"), py::arg("coupled"));
     }
 
     void bind_tensor(py::module_ &m)
@@ -249,18 +243,18 @@ namespace sym
           .def("__hash__", [](const BlockKey &key) { return std::hash<std::string>{}(key_repr(key)); });
 
       py::class_<Tensor>(m, "Tensor")
-          .def(py::init([](std::shared_ptr<FusionCategory> cat, std::vector<Leg> codomain,
+          .def(py::init([](std::shared_ptr<Group> cat, std::vector<Leg> codomain,
                            std::vector<Leg> domain, Sector qtotal,
                            std::optional<c10::ScalarType> dtype, std::optional<c10::Device> device)
                         {
-                          return Tensor(std::shared_ptr<const FusionCategory>(std::move(cat)),
+                          return Tensor(std::shared_ptr<const Group>(std::move(cat)),
                                         std::move(codomain), std::move(domain), std::move(qtotal), dtype,
                                         device);
                         }),
                py::arg("cat"), py::arg("codomain"), py::arg("domain"), py::arg("qtotal"),
                py::arg("dtype") = py::none(), py::arg("device") = py::none())
           .def_property_readonly("cat", [](const Tensor &tensor)
-                                 { return std::const_pointer_cast<FusionCategory>(tensor.cat()); })
+                                 { return std::const_pointer_cast<Group>(tensor.cat()); })
           .def_property_readonly("codomain", &Tensor::codomain)
           .def_property_readonly("domain", &Tensor::domain)
           .def_property_readonly("qtotal", &Tensor::qtotal)
@@ -272,22 +266,7 @@ namespace sym
           .def("keys", &Tensor::keys)
           .def("conj", &Tensor::conj)
           .def("clone", &Tensor::clone)
-          .def("recut",
-               py::overload_cast<const std::vector<int64_t> &>(&Tensor::recut, py::const_),
-               py::arg("above"))
-          .def("recut",
-               py::overload_cast<const std::vector<int64_t> &, const std::vector<int64_t> &>(
-                 &Tensor::recut, py::const_),
-               py::arg("above"), py::arg("below"))
-          .def("permute",
-               py::overload_cast<const std::vector<int64_t> &, const std::vector<int64_t> &>(
-                 &Tensor::permute, py::const_),
-               py::arg("above"), py::arg("below"))
-          .def("rotate", &Tensor::rotate, py::arg("steps"))
-          .def("transpose",
-               py::overload_cast<const std::vector<int64_t> &, const std::vector<int64_t> &>(
-                 &Tensor::transpose, py::const_),
-               py::arg("above"), py::arg("below"))
+          .def("layout", &Tensor::layout, py::arg("above"), py::arg("below"))
           .def("__iadd__", &Tensor::operator+=, py::is_operator())
           .def("__isub__", &Tensor::operator-=, py::is_operator())
           .def("__imul__",
@@ -338,7 +317,7 @@ namespace sym
                       py::arg("qtotal"))
           .def("__repr__", &tensor_repr);
 
-      m.def("block_keys", &block_keys, py::arg("category"), py::arg("codomain"), py::arg("domain"),
+      m.def("block_keys", &block_keys, py::arg("group"), py::arg("codomain"), py::arg("domain"),
             py::arg("qtotal"));
       m.def("codomain_legs", &codomain_legs, py::arg("tensor"));
       m.def("domain_legs", &domain_legs, py::arg("tensor"));
@@ -453,7 +432,7 @@ namespace sym
     }
 
     // Drop every table and cache the engine keeps: the vertex tables of the two groups first, then
-    // the fusion table and the vertex cache every category object holds.
+    // the fusion table and the vertex cache every group object holds.
     void clear_caches()
     {
       su2::clear_tables();
@@ -464,8 +443,6 @@ namespace sym
       fermion_parity()->clear_cache();
       su2_symmetry()->clear_cache();
       su3_symmetry()->clear_cache();
-      fibonacci_category()->clear_cache();
-      ising_category()->clear_cache();
     }
 
   } // namespace
@@ -476,40 +453,28 @@ PYBIND11_MODULE(TORCH_EXTENSION_NAME, m)
 {
   m.def("clear_caches", &sym::clear_caches, "drop every table and cache the engine keeps");
 
-  sym::bind_category(m);
+  sym::bind_group(m);
   sym::bind_tree(m);
   sym::bind_tensor(m);
   sym::bind_linalg(m);
 
-  py::class_<sym::Group, sym::FusionCategory, std::shared_ptr<sym::Group>>(m, "Group")
-      .def("clebsch_gordan", &sym::Group::clebsch_gordan, py::arg("a"), py::arg("b"), py::arg("c"),
-           py::arg("copy"));
-  py::class_<sym::AbelianGroup, sym::Group, std::shared_ptr<sym::AbelianGroup>>(m, "AbelianGroup");
-  py::class_<sym::NoSymmetry, sym::AbelianGroup, std::shared_ptr<sym::NoSymmetry>>(m, "NoSymmetry")
+  py::classh<sym::AbelianGroup, sym::Group>(m, "AbelianGroup");
+  py::classh<sym::NoSymmetry, sym::AbelianGroup>(m, "NoSymmetry")
       .def(py::init<>());
-  py::class_<sym::U1Symmetry, sym::AbelianGroup, std::shared_ptr<sym::U1Symmetry>>(m, "U1Symmetry")
+  py::classh<sym::U1Symmetry, sym::AbelianGroup>(m, "U1Symmetry")
       .def(py::init<>());
-  py::class_<sym::ZNSymmetry, sym::AbelianGroup, std::shared_ptr<sym::ZNSymmetry>>(m, "ZNSymmetry")
+  py::classh<sym::ZNSymmetry, sym::AbelianGroup>(m, "ZNSymmetry")
       .def(py::init<int64_t>(), py::arg("modulus"));
-  py::class_<sym::FermionParity, sym::FusionCategory, std::shared_ptr<sym::FermionParity>>(m, "FermionParity")
+  py::classh<sym::FermionParity, sym::AbelianGroup>(m, "FermionParity")
       .def(py::init<>());
-  py::class_<sym::SU2Symmetry, sym::Group, std::shared_ptr<sym::SU2Symmetry>>(m, "SU2Symmetry")
+  py::classh<sym::SU2Symmetry, sym::Group>(m, "SU2Symmetry")
       .def(py::init<>());
-  py::class_<sym::SU3Symmetry, sym::Group, std::shared_ptr<sym::SU3Symmetry>>(m, "SU3Symmetry")
+  py::classh<sym::SU3Symmetry, sym::Group>(m, "SU3Symmetry")
       .def(py::init<>());
-  py::class_<sym::FibonacciCategory, sym::FusionCategory, std::shared_ptr<sym::FibonacciCategory>>(
-      m, "FibonacciCategory")
-      .def(py::init<>());
-  py::class_<sym::IsingCategory, sym::FusionCategory, std::shared_ptr<sym::IsingCategory>>(
-      m, "IsingCategory")
-      .def(py::init<>());
-
   m.attr("no_symmetry") = py::cast(sym::no_symmetry());
   m.attr("u1") = py::cast(sym::u1_symmetry());
   m.def("z_n", &sym::z_n_symmetry, py::arg("modulus"));
   m.attr("fermion_parity") = py::cast(sym::fermion_parity());
   m.attr("su2") = py::cast(sym::su2_symmetry());
   m.attr("su3") = py::cast(sym::su3_symmetry());
-  m.attr("fibonacci") = py::cast(sym::fibonacci_category());
-  m.attr("ising") = py::cast(sym::ising_category());
 }

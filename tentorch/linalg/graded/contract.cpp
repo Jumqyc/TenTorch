@@ -12,7 +12,7 @@
 namespace sym
 {
 
-  void require_single_closing(const FusionCategory &cat,
+  void require_single_closing(const Group &cat,
                               const Sector &above,
                               const Sector &below,
                               const Sector &charge,
@@ -34,7 +34,7 @@ namespace sym
     // The operands are read in the order the product multiplies them in before a charge is looked
     // at, so that a legs list the two sides disagree on is refused as one.
     const auto [above, under] = paired(left, right, left_legs, right_legs);
-    const FusionCategory &cat = *left.cat();
+    const Group &cat = *left.cat();
     if (cat.n_symbol(left.qtotal(), right.qtotal(), charge) == 0)
       throw std::invalid_argument("the charge " + render(charge) + " is not an outcome of " +
                                   render(left.qtotal()) + " and " + render(right.qtotal()));

@@ -18,7 +18,7 @@ using Clock = std::chrono::steady_clock;
 namespace
 {
 
-  // A category whose fusion is the weight-based reference, used only for the comparison.
+  // A group whose fusion is the weight-based reference, used only for the comparison.
   class OldSU3 : public SU3Symmetry
   {
   protected:
@@ -39,7 +39,7 @@ namespace
     return std::chrono::duration<double>(Clock::now() - start).count();
   }
 
-  Leg octet_leg(const std::shared_ptr<const FusionCategory> &cat)
+  Leg octet_leg(const std::shared_ptr<const Group> &cat)
   {
     return Leg::from_blocks(cat, {{Sector{1, 1}, 1}}).first;
   }
@@ -158,7 +158,7 @@ int main(int argc, char **argv)
                 conserves_nality(a, b, fused) ? "N-ality ok" : "N-ality BAD", elapsed * 1e6);
   }
 
-  // The category path: n_symbol on a cold cache, for the same sectors the problem measured.
+  // The group path: n_symbol on a cold cache, for the same sectors the problem measured.
   const std::vector<Sector> heavy_sectors{{4, 4}, {2, 5}, {6, 6}};
   std::printf("== n_symbol on a cold cache ==\n");
   {

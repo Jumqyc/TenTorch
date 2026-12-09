@@ -1,87 +1,76 @@
-'''Reading a tensor from another leg of its boundary: the cut of a reading turns for free, the leg the
-reading starts from moves with $F$ alone, and only a leg that passes another leg is braided.'''
+'''Reading a tensor from another leg of its boundary.
+
+A reading is a pure relabelling: the legs that trade places are re-expressed with the associator
+alone.  A group has no braiding, so no phase enters, a reading and its inverse are the same tensor
+word for word, and two readings in a row are the one reading their composition names.
+'''
 import pytest
 import torch
 
-from tentorch import Leg, einsum, fibonacci, is_close, ising, norm
+from tentorch import Leg, einsum, is_close, norm, su2, u1, z_n
 from tentorch._ext import Tensor
 
 
-def _site():
+def _site(cat, bond_sectors, physical):
     '''
-    A three-leg tensor over the Fibonacci category, read as (bond, charge | bond).
+    A three-leg tensor over a group, read as (bond, physical | bond).
+    Args:
+      cat: the group of the legs.
+      bond_sectors: the sectors of the bond, one multiplet each.
+      physical: the sectors of the physical leg.
     Returns:
-      The tensor; its blocks are one dense matrix over a handful of roots.
+      The tensor, drawn from a fixed seed.
     '''
     torch.manual_seed(0)
-    bond = Leg(fibonacci, [(0,), (1,)], (1, 1))
-    return Tensor.random(fibonacci, [bond, Leg(fibonacci, [(1,)], [1])], [bond], (0,))
+    bond = Leg(cat, bond_sectors, [1] * len(bond_sectors))
+    return Tensor.random(cat, [bond, Leg(cat, physical, [1] * len(physical))], [bond], (0,))
 
 
-def _blocks(tensor):
-    '''The blocks of a tensor keyed by their root pair.'''
-    return tensor.to_tuple()[3]
-
-
-def test_the_opening_moves_and_the_cut_stays():
-    '''Turning the opening by one reads the tensor from its second leg on the side the cut leaves.'''
-    tensor = _site()
-    moved = tensor.rotate(1)
+def test_a_reading_moves_the_opening_and_the_cut():
+    '''Reading from the second leg on moves the first leg across the cut, conjugated.'''
+    tensor = _site(u1, [(0,), (2,)], [(0,)])
+    moved = tensor.layout([1], [0, 2])
     assert [len(moved.codomain), len(moved.domain)] == [1, 2]
     assert moved.codomain[0] == tensor.codomain[1]
-    assert moved.domain[0] == tensor.domain[0]
-    assert moved.domain[1] == tensor.codomain[0]
+    assert moved.domain[0] == tensor.codomain[0].conj()
+    assert moved.domain[1] == tensor.domain[0]
 
 
-def test_turning_the_opening_back_reads_the_same_tensor():
-    '''A move of the opening and its reverse are the same tensor, entry for entry.'''
-    tensor = _site()
-    assert is_close(tensor.rotate(1).rotate(-1), tensor)
+def test_a_reading_and_its_inverse_are_the_same_tensor():
+    '''The legs that crossed the cut cross back, so the tensor returns entry for entry.'''
+    tensor = _site(u1, [(0,), (2,)], [(2,)])
+    there = tensor.layout([1], [0, 2])
+    assert is_close(there.layout([1, 0], [2]), tensor)
 
 
-def test_a_whole_turn_of_the_opening_is_the_same_tensor():
-    '''Moves that add up to a whole turn return the tensor they started from.'''
-    tensor = _site()
-    assert is_close(tensor.rotate(2).rotate(1), tensor)
+def test_two_readings_are_the_reading_their_composition_names():
+    '''Reading through an intermediate layout is the tensor read in the composed one.'''
+    tensor = _site(u1, [(0,), (2,)], [(0,)])
+    through = tensor.layout([1], [0, 2]).layout([1, 0], [2])
+    assert is_close(through, tensor.layout([0, 1], [2]))
 
 
-def test_moving_the_opening_braids_nothing():
-    '''The reading that moves the opening keeps the fusion trees of the braided one and drops the
-    braid of every row: the two differ by a phase of modulus one, row by row, and by no scaling.'''
-    tensor = _site()
-    moved, braided = _blocks(tensor.rotate(1)), _blocks(tensor.permute([1], [0, 2]))
-    seen = set()
-    for key in moved:
-        if key not in braided or moved[key].numel() != braided[key].numel():
-            continue
-        ratio = (moved[key].to(torch.complex128) / braided[key].to(torch.complex128)).reshape(-1)
-        assert torch.allclose(ratio.abs(), torch.ones_like(ratio.abs()), atol = 1e-10)
-        seen.update(round(float(value), 10) for value in torch.angle(ratio))
-    assert len(seen) > 1
+def test_an_einsum_may_place_its_legs_in_any_order():
+    '''The equation names the side and the order of the output; every placement is reachable.'''
+    tensor = _site(u1, [(0,), (2,)], [(2,)])
+    placed = einsum('ApB->BAp', tensor)
+    assert [len(placed.codomain), len(placed.domain)] == [2, 1]
+    assert is_close(placed, tensor.layout([2, 0], [1]))
 
 
-def test_a_placement_that_would_braid_is_refused():
-    '''A contraction places its legs without turning one past another; the other order is an error and
-    not a silent braid.'''
-    bond = Leg(fibonacci, [(0,), (1,)], (1, 1))
-    tensor = Tensor.random(fibonacci, [bond, Leg(fibonacci, [(1,)], [1])], [bond], (0,))
-    with pytest.raises(ValueError, match = 'braid'):
-        einsum('ApB->BAp', tensor)
-
-
-@pytest.mark.parametrize('category, sectors', [
-    (fibonacci, [(0,), (1,)]),
-    (ising, [(0,), (1,), (2,)]),
+@pytest.mark.parametrize('cat, bond_sectors, physical', [
+    (u1, [(0,), (2,)], [(2,)]),
+    (su2, [(0,), (2,)], [(2,)]),
+    (z_n(3), [(0,), (1,)], [(1,)]),
 ])
-def test_a_rotation_keeps_the_norm(category, sectors):
+def test_a_reading_keeps_the_norm(cat, bond_sectors, physical):
     '''A reading is a basis, so the norm of the tensor is the same in every one of them.'''
-    bond = Leg(category, sectors, [1] * len(sectors))
-    tensor = Tensor.random(category, [bond, Leg(category, [(1,)], [1])], [bond], (0,))
-    assert norm(tensor.rotate(1)) == pytest.approx(norm(tensor), rel = 1e-12)
+    tensor = _site(cat, bond_sectors, physical)
+    assert norm(tensor.layout([1], [0, 2])) == pytest.approx(norm(tensor), rel = 1e-12)
 
 
-def test_rotations_add_up():
-    '''Two moves of the opening read the tensor as one move by their sum, word for word.'''
-    bond = Leg(fibonacci, [(0,), (1,)], (1, 1))
-    tensor = Tensor.random(fibonacci, [bond, bond], [bond, bond], (0,))
-    assert is_close(tensor.rotate(1).rotate(1), tensor.rotate(2))
+def test_a_chained_reading_is_one_reading():
+    '''Reading through two layouts is the tensor read in the final one, on a charged bond.'''
+    tensor = _site(su2, [(0,), (2,), (4,)], [(2,)])
+    twice = tensor.layout([1], [0, 2]).layout([1, 0], [2])
+    assert is_close(twice, tensor.layout([0, 1], [2]), 1e-12, 1e-12)

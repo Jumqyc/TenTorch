@@ -13,7 +13,7 @@ namespace sym
 
   /**
    * @brief Refuse two charges that close to `charge` in more than one way.
-   * @param cat The category, which decides the fusion.
+   * @param cat The group, which decides the fusion.
    * @param above The charge on the codomain side.
    * @param below The charge on the domain side, which is dualised here.
    * @param charge The charge the two are read to close to.
@@ -24,7 +24,7 @@ namespace sym
    * product of blocks would have to mix the copies through a recoupling this engine does not do; the
    * condition is written once here because every step that closes two roots has to refuse it.
    */
-  void require_single_closing(const FusionCategory &cat,
+  void require_single_closing(const Group &cat,
                               const Sector &above,
                               const Sector &below,
                               const Sector &charge,
@@ -43,7 +43,7 @@ namespace sym
    * @param charge The total charge of the product, one of the outcomes of the two charges.
    * @return The tensor with the unpaired legs of `left` on the codomain, the unpaired legs of
    * `right` on the domain, both in the order they already had, and the charge `charge`.
-   * @throws std::invalid_argument When the two tensors are over different categories or scalar
+   * @throws std::invalid_argument When the two tensors are over different groups or scalar
    * types, when the lists differ in length, when a number is out of range or named twice, when the
    * legs of a pair name different spaces, when `charge` is not an outcome of the two charges, or
    * when a charge closes a pair of roots in more than one way.

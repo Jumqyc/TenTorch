@@ -1,7 +1,7 @@
 '''The operator Schmidt decomposition that turns a window operator into an operator of the chain.'''
 import torch
 
-from tentorch._ext import FusionCategory, FusionTree, Leg, Tensor, contract
+from tentorch._ext import FusionTree, Group, Leg, Sector, Tensor
 from tentorch.networks.mpo import MPO
 from tentorch.tensors.tree import entered
 
@@ -10,13 +10,13 @@ from tentorch.tensors.tree import entered
 START, CLOSED = 'start', 'closed'
 
 
-def automaton(cat: FusionCategory, physical: Leg, length: int,
+def automaton(cat: Group, physical: Leg, length: int,
               term: torch.Tensor, coupling: complex = 1.0) -> MPO:
     r'''
     The sum of one operator over a window of consecutive sites, as a matrix product operator whose
     virtual leg carries the rows of the operator Schmidt decomposition of `term` at every cut.
     Args:
-      cat: the category of the legs.
+      cat: the group of the legs.
       physical: the physical leg of one site, with one copy per sector.
       length: the number of sites.
       term: the operator over the window, in shape `(out, ..., out, in, ..., in)` with one `out` and

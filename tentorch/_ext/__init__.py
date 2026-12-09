@@ -1,7 +1,7 @@
 '''
 The compiled symmetry engine.
 
-Exposes the categories with their legs and fusion trees, the block-sparse ``Tensor``, the
+Exposes the groups with their legs and fusion trees, the block-sparse ``Tensor``, the
 contraction ``contract``/``einsum``, the scalar products ``inner``/``norm``/``is_close`` and the
 splittings ``svd``/``svdvals``/``qr``/``rq``.  The engine is compiled by ``tentorch/_ext/build.py``
 into ``tentorch/_ext/build/symmetry_ext.so``; an import recompiles it when the shared object is
@@ -58,8 +58,7 @@ _engine = _extension
 Sector = tuple[int, ...]
 """One sector label: one integer per conserved charge of the group."""
 
-# the categories
-FusionCategory = _extension.FusionCategory
+# the groups
 Group = _extension.Group
 AbelianGroup = _extension.AbelianGroup
 NoSymmetry = _extension.NoSymmetry
@@ -68,16 +67,12 @@ ZNSymmetry = _extension.ZNSymmetry
 FermionParity = _extension.FermionParity
 SU2Symmetry = _extension.SU2Symmetry
 SU3Symmetry = _extension.SU3Symmetry
-FibonacciCategory = _extension.FibonacciCategory
 z_n = _extension.z_n
 no_symmetry = _extension.no_symmetry
 u1 = _extension.u1
 fermion_parity = _extension.fermion_parity
 su2 = _extension.su2
 su3 = _extension.su3
-fibonacci = _extension.fibonacci
-IsingCategory = _extension.IsingCategory
-ising = _extension.ising
 
 # the legs, the trees and the tensors
 Leg = _extension.Leg

@@ -61,21 +61,6 @@ namespace sym
 
   namespace
   {
-    void hash_combine(std::size_t &seed, std::size_t value)
-    {
-      seed ^= value + 0x9e3779b97f4a7c15ULL + (seed << 6) + (seed >> 2);
-    }
-
-    std::size_t hash_sector(const Sector &sector)
-    {
-      std::size_t seed = 0;
-      for (int64_t value : sector)
-      {
-        hash_combine(seed, std::hash<int64_t>{}(value));
-      }
-      return seed;
-    }
-
     // The blocks of a leg in the order the sector sorts, which is the order the leg stores.
     std::vector<int64_t> sector_order(const std::vector<Sector> &sectors)
     {
@@ -87,14 +72,14 @@ namespace sym
     }
   } // namespace
 
-  Leg::Leg(std::shared_ptr<const FusionCategory> cat,
+  Leg::Leg(std::shared_ptr<const Group> cat,
            std::vector<Sector> sectors,
            std::vector<int64_t> multiplicities)
       : cat_(std::move(cat)), sectors_(std::move(sectors)), multiplicities_(std::move(multiplicities))
   {
     if (cat_ == nullptr)
     {
-      throw std::invalid_argument("A leg needs a category.");
+      throw std::invalid_argument("A leg needs a group.");
     }
     if (sectors_.size() != multiplicities_.size())
     {
@@ -139,7 +124,7 @@ namespace sym
     }
   }
 
-  Leg Leg::trivial(int64_t multiplets, std::shared_ptr<const FusionCategory> cat)
+  Leg Leg::trivial(int64_t multiplets, std::shared_ptr<const Group> cat)
   {
     if (multiplets <= 0)
     {
@@ -148,13 +133,13 @@ namespace sym
     }
     if (cat == nullptr)
     {
-      throw std::invalid_argument("A trivial leg needs a category.");
+      throw std::invalid_argument("A trivial leg needs a group.");
     }
     return Leg(cat, {cat->trivial()}, {multiplets});
   }
 
   std::pair<Leg, std::vector<int64_t>> Leg::from_blocks(
-      std::shared_ptr<const FusionCategory> cat,
+      std::shared_ptr<const Group> cat,
       const std::vector<std::pair<Sector, int64_t>> &entries)
   {
     std::vector<Sector> sectors;
@@ -181,37 +166,6 @@ namespace sym
     return std::accumulate(multiplicities_.begin(), multiplicities_.end(), int64_t{0});
   }
 
-  Leg Leg::fuse(const Leg &other) const
-  {
-    if (cat_ != other.cat_)
-    {
-      throw std::invalid_argument("Cannot fuse a leg of " + cat_->name() + " with one of " +
-                                  other.cat_->name() + ".");
-    }
-    std::map<Sector, int64_t> fused;
-    for (int64_t first = 0; first < nblocks(); ++first)
-    {
-      for (int64_t second = 0; second < other.nblocks(); ++second)
-      {
-        const int64_t weight = multiplicity(first) * other.multiplicity(second);
-        for (const Outcome &outcome : cat_->outcomes(sector(first), other.sector(second)))
-        {
-          fused[outcome.sector] += weight * outcome.multiplicity;
-        }
-      }
-    }
-    std::vector<Sector> sectors;
-    std::vector<int64_t> multiplicities;
-    sectors.reserve(fused.size());
-    multiplicities.reserve(fused.size());
-    for (const auto &entry : fused)
-    {
-      sectors.push_back(entry.first);
-      multiplicities.push_back(entry.second);
-    }
-    return Leg(cat_, std::move(sectors), std::move(multiplicities));
-  }
-
   Leg Leg::conj() const
   {
     std::vector<Sector> duals;
@@ -223,40 +177,9 @@ namespace sym
     return Leg(cat_, std::move(duals), multiplicities_);
   }
 
-  Leg Leg::capped(int64_t max_multiplets) const
-  {
-    if (max_multiplets <= 0)
-    {
-      throw std::invalid_argument("A cap must keep at least one multiplet, got " +
-                                  std::to_string(max_multiplets) + ".");
-    }
-    std::vector<Sector> sectors;
-    std::vector<int64_t> multiplicities;
-    int64_t kept = 0;
-    for (int64_t block = 0; block < nblocks() && kept < max_multiplets; ++block)
-    {
-      const int64_t take = std::min(multiplicity(block), max_multiplets - kept);
-      sectors.push_back(sector(block));
-      multiplicities.push_back(take);
-      kept += take;
-    }
-    return Leg(cat_, std::move(sectors), std::move(multiplicities));
-  }
-
   bool Leg::operator==(const Leg &other) const
   {
     return cat_ == other.cat_ && sectors_ == other.sectors_ && multiplicities_ == other.multiplicities_;
-  }
-
-  std::size_t Leg::hash() const
-  {
-    std::size_t seed = std::hash<std::string>{}(cat_->name());
-    for (size_t block = 0; block < sectors_.size(); ++block)
-    {
-      hash_combine(seed, hash_sector(sectors_[block]));
-      hash_combine(seed, std::hash<int64_t>{}(multiplicities_[block]));
-    }
-    return seed;
   }
 
   std::vector<Sector> FusionTree::chain() const
@@ -299,26 +222,7 @@ namespace sym
     return coupled < other.coupled;
   }
 
-  std::size_t FusionTree::hash() const
-  {
-    std::size_t seed = 0;
-    for (const Sector &sector : sectors)
-    {
-      hash_combine(seed, hash_sector(sector));
-    }
-    for (const Sector &inner_sector : inner)
-    {
-      hash_combine(seed, hash_sector(inner_sector));
-    }
-    for (int64_t copy : copies)
-    {
-      hash_combine(seed, std::hash<int64_t>{}(copy));
-    }
-    hash_combine(seed, hash_sector(coupled));
-    return seed;
-  }
-
-  void validate(const FusionCategory &category, const FusionTree &tree)
+  void validate(const Group &group, const FusionTree &tree)
   {
     const int64_t legs = tree.size();
     if (legs <= 1)
@@ -357,11 +261,11 @@ namespace sym
       const Sector &left = vertex == 0 ? tree.sectors[0] : tree.inner[static_cast<size_t>(vertex - 1)];
       const Sector &right = tree.sectors[static_cast<size_t>(vertex + 1)];
       const Sector &out = vertex + 2 == legs ? tree.coupled : tree.inner[static_cast<size_t>(vertex)];
-      const int64_t copies = category.n_symbol(left, right, out);
+      const int64_t copies = group.n_symbol(left, right, out);
       if (copies == 0)
       {
         throw std::invalid_argument("The vertex " + render(left) + " x " + render(right) + " -> " +
-                                    render(out) + " is not allowed by " + category.name() + ".");
+                                    render(out) + " is not allowed by " + group.name() + ".");
       }
       if (tree.copies[static_cast<size_t>(vertex)] < 0 || tree.copies[static_cast<size_t>(vertex)] >= copies)
       {
@@ -372,9 +276,9 @@ namespace sym
     }
   }
 
-  std::vector<Sector> reachable_charges(const FusionCategory &category, const std::vector<Leg> &legs)
+  std::vector<Sector> reachable_charges(const Group &group, const std::vector<Leg> &legs)
   {
-    std::vector<Sector> charges{category.trivial()};
+    std::vector<Sector> charges{group.trivial()};
     for (const Leg &leg : legs)
     {
       std::vector<Sector> next;
@@ -383,7 +287,7 @@ namespace sym
       {
         for (int64_t block = 0; block < leg.nblocks(); ++block)
         {
-          for (const Outcome &outcome : category.outcomes(charge, leg.sector(block)))
+          for (const Outcome &outcome : group.outcomes(charge, leg.sector(block)))
           {
             if (seen.insert(outcome.sector).second)
             {
@@ -397,7 +301,7 @@ namespace sym
     return charges;
   }
 
-  std::vector<FusionTree> fusion_trees(const FusionCategory &category,
+  std::vector<FusionTree> fusion_trees(const Group &group,
                                        const std::vector<Leg> &legs,
                                        const Sector &coupled)
   {
@@ -405,7 +309,7 @@ namespace sym
     if (count == 0)
     {
       // The empty side is the unit, which couples to the trivial charge and to nothing else.
-      return coupled == category.trivial() ? std::vector<FusionTree>{FusionTree{{}, {}, {}, coupled}}
+      return coupled == group.trivial() ? std::vector<FusionTree>{FusionTree{{}, {}, {}, coupled}}
                                            : std::vector<FusionTree>{};
     }
     std::vector<FusionTree> out;
@@ -441,7 +345,7 @@ namespace sym
       {
         const Sector &sector = legs[static_cast<size_t>(leg)].sector(block);
         tree.sectors[static_cast<size_t>(leg)] = sector;
-        for (const Outcome &outcome : category.outcomes(previous, sector))
+        for (const Outcome &outcome : group.outcomes(previous, sector))
         {
           if (leg + 1 == count && outcome.sector != coupled)
           {
@@ -466,18 +370,18 @@ namespace sym
         }
       }
     };
-    walk(0, category.trivial());
+    walk(0, group.trivial());
     return out;
   }
 
-  FusionTree trimmed(const FusionCategory &category, const FusionTree &tree)
+  FusionTree trimmed(const Group &group, const FusionTree &tree)
   {
     FusionTree out = tree;
     out.sectors.pop_back();
     if (!out.inner.empty()) out.inner.pop_back();
     if (!out.copies.empty()) out.copies.pop_back();
     const int64_t count = tree.size();
-    out.coupled = count <= 1 ? category.trivial()
+    out.coupled = count <= 1 ? group.trivial()
                              : count == 2 ? tree.sectors.at(0)
                                           : tree.inner.at(static_cast<size_t>(count - 3));
     return out;

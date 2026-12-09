@@ -52,7 +52,7 @@ namespace sym
                      const std::vector<int64_t> &right_legs)
     {
       if (!same_group(*left.cat(), *right.cat()))
-        throw std::invalid_argument("a contraction needs both tensors over one category");
+        throw std::invalid_argument("a contraction needs both tensors over one group");
       if (left.dtype() != right.dtype())
         throw std::invalid_argument("a contraction needs both tensors of one scalar type");
       if (left_legs.size() != right_legs.size())
@@ -93,8 +93,8 @@ namespace sym
       // composition, so no two strands of one operand cross.
       std::vector<int64_t> open = without(right.nlegs(), right_legs);
       std::reverse(open.begin(), open.end());
-      return {left.transpose(without(left.nlegs(), left_legs), left_legs),
-              right.transpose(right_legs, open)};
+      return {left.layout(without(left.nlegs(), left_legs), left_legs),
+              right.layout(right_legs, open)};
     }
 
   } // namespace

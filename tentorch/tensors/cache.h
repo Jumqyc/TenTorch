@@ -21,7 +21,7 @@ namespace sym
 
   /**
    * @brief The name of a regrouping in the plan cache.
-   * @details Two plans are the same when they come from the same category, the same sides, the same
+   * @details Two plans are the same when they come from the same group, the same sides, the same
    * block, the same total charge, and the same step: `kind` is the step (an exchange or a bend),
    * `arm` the position an exchange picks or the side a bend takes from.
    *
@@ -29,7 +29,7 @@ namespace sym
    */
   struct PlanQuery
   {
-    std::shared_ptr<const FusionCategory> cat;
+    std::shared_ptr<const Group> cat;
     const std::vector<int64_t> *sides;
     BlockKey key;
     Sector qtotal;
@@ -71,12 +71,12 @@ namespace sym
     /// The cache the tensor layer uses.
     static TensorCaches &instance();
 
-    const SideLayout &side(const FusionCategory &category,
+    const SideLayout &side(const Group &group,
                            const std::vector<Leg> &legs,
                            const Sector &root) const override;
 
     /// The rows a side at one root spans, without keeping the layout.
-    int64_t rows(const std::shared_ptr<const FusionCategory> &category,
+    int64_t rows(const std::shared_ptr<const Group> &group,
                  const std::vector<Leg> &legs,
                  const Sector &root) const;
 
@@ -127,12 +127,12 @@ namespace sym
     std::unordered_map<PlanQuery, Regrouping, PlanQueryHash> plans_;
     int64_t plan_bytes_ = 0;
 
-    // The layouts of the sides, keyed by the category, the interned legs, and the root.
+    // The layouts of the sides, keyed by the group, the interned legs, and the root.
     mutable std::map<std::tuple<const void *, const std::vector<int64_t> *, Sector>, SideLayout> layouts_;
 
-    // The rows of a side, keyed by the category and the interned legs: a tensor reads this once per
+    // The rows of a side, keyed by the group and the interned legs: a tensor reads this once per
     // root when it is built, and the layouts themselves are only built when a step needs one.
-    mutable std::map<std::pair<std::shared_ptr<const FusionCategory>, std::vector<int64_t>>, int64_t> rows_;
+    mutable std::map<std::pair<std::shared_ptr<const Group>, std::vector<int64_t>>, int64_t> rows_;
 
     // The interned legs: the serialization of a side, or of both sides, that a name points into.
     mutable std::set<std::vector<int64_t>> interned_;

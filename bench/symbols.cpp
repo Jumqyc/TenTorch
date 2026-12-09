@@ -1,5 +1,5 @@
-// What the category layer costs with its caches warm: the associator, the braiding, a vertex, and
-// the SU(3) fusion every block key of a tensor goes through.
+// What the group layer costs with its caches warm: the associator the group derives from its
+// vertices, a vertex, and the SU(3) fusion every block key of a tensor goes through.
 #include <cstdio>
 #include <memory>
 
@@ -19,16 +19,18 @@ int main()
   const Sector octet{1, 1};
 
   std::printf("SU(2)\n");
-  bench::repeat("F(half, half, half -> 0)", 4000, [&] { (void) su2->F_symbol(half, half, half, su2->trivial()); });
-  bench::repeat("F(half, half, half -> one)", 4000, [&] { (void) su2->F_symbol(half, half, half, one); });
-  bench::repeat("R(half, half)", 4000, [&] { (void) su2->R_symbol(half, half); });
+  bench::repeat("associator(half, half, half -> 0)", 4000,
+                [&] { (void) su2->associator(half, half, half, su2->trivial()); });
+  bench::repeat("associator(half, half, half -> one)", 4000,
+                [&] { (void) su2->associator(half, half, half, one); });
   bench::repeat("CG(half, half -> 0, copy 0)", 4000,
                 [&] { (void) su2->clebsch_gordan(half, half, su2->trivial(), 0); });
 
   std::printf("SU(3)\n");
-  bench::repeat("F(8, 8, 8 -> 1)", 400, [&] { (void) su3->F_symbol(octet, octet, octet, Sector{1, 1}); });
-  bench::repeat("F(8, 8, 8 -> 8)", 200, [&] { (void) su3->F_symbol(octet, octet, octet, octet); });
-  bench::repeat("R(8, 8)", 400, [&] { (void) su3->R_symbol(octet, octet); });
+  bench::repeat("associator(8, 8, 8 -> 1)", 400,
+                [&] { (void) su3->associator(octet, octet, octet, Sector{1, 1}); });
+  bench::repeat("associator(8, 8, 8 -> 8)", 200,
+                [&] { (void) su3->associator(octet, octet, octet, octet); });
   bench::repeat("CG(8, 8 -> 0, copy 0)", 200,
                 [&] { (void) su3->clebsch_gordan(octet, octet, su3->trivial(), 0); });
 

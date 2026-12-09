@@ -3,17 +3,17 @@ from typing import Optional, Sequence
 
 import torch
 
-from tentorch._ext import (FusionCategory, FusionTree, Leg, Sector, Tensor, contract,
+from tentorch._ext import (Group, FusionTree, Leg, Sector, Tensor, contract,
                            domain_legs, einsum, inner, reachable_charges)
 from tentorch.linalg.graded import qr, rq
 from tentorch.tensors.tree import entered
 
 
-def _identity(cat: FusionCategory, bond: Leg, middle: Optional[Leg] = None) -> Tensor:
+def _identity(cat: Group, bond: Leg, middle: Optional[Leg] = None) -> Tensor:
     '''
     The tensor that closes a chain at one end: the identity on the bond it meets.
     Args:
-      cat: the category of the legs.
+      cat: the group of the legs.
       bond: the bond of the state, on both the codomain and the domain.
       middle: the virtual bond of the operator, on the codomain; omit it for a plain state.
     Returns:
@@ -63,8 +63,8 @@ class MPS:
         return len(self.tensors)
 
     @property
-    def cat(self) -> FusionCategory:
-        '''The category of the state.'''
+    def cat(self) -> Group:
+        '''The group of the state.'''
         return self.tensors[0].cat
 
     @property
@@ -83,12 +83,12 @@ class MPS:
         return [self.tensors[at].domain[0].multiplets() for at in range(self.L - 1)]
 
     @classmethod
-    def random(cls, cat: FusionCategory, physical: Leg, length: int,
+    def random(cls, cat: Group, physical: Leg, length: int,
                sector: Optional[Sector] = None, seed: int = 0, multiplets: int = 1) -> 'MPS':
         '''
         The random state of a charge, over every bond charge that charge admits.
         Args:
-          cat: the category of the state.
+          cat: the group of the state.
           physical: the physical leg of one site.
           length: the number of sites.
           sector: the charge of the state, the trivial charge when it is None.
@@ -125,7 +125,7 @@ class MPS:
         joined = contract(rest, self.tensors[at + 1], domain_legs(rest), [0])
         # the product leaves the bond ahead of the physical leg on its domain, and a site reads
         # (bond, physical | bond)
-        self.tensors[at + 1] = joined.recut([0, 2])
+        self.tensors[at + 1] = joined.layout([0, 2], [1])
         self.center = at + 1
 
     def _right_canonicalize(self, at: int) -> None:
@@ -134,7 +134,7 @@ class MPS:
         factor, rest = rq(self.tensors[at], [0])
         # the split leaves the bond ahead of the physical leg on its domain, and a site reads
         # (bond, physical | bond)
-        self.tensors[at] = rest.recut([0, 2])
+        self.tensors[at] = rest.layout([0, 2], [1])
         self.tensors[at - 1] = contract(self.tensors[at - 1], factor,
                                         domain_legs(self.tensors[at - 1]), [0])
         self.center = at - 1
