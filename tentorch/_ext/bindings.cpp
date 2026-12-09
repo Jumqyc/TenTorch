@@ -459,10 +459,29 @@ PYBIND11_MODULE(TORCH_EXTENSION_NAME, m)
   m.def("perleg_action_seconds", &sym::perleg_action_seconds, py::arg("left"), py::arg("site"),
         py::arg("follow"), py::arg("right"), py::arg("vector"), py::arg("repeats") = 3);
   py::class_<sym::flat::Tensor>(m, "FlatTensor")
+      .def_property_readonly("cat", [](const sym::flat::Tensor &tensor)
+      { return std::const_pointer_cast<sym::Group>(tensor.cat); })
       .def_readonly("legs", &sym::flat::Tensor::legs)
       .def_readonly("above", &sym::flat::Tensor::above)
       .def_readonly("qtotal", &sym::flat::Tensor::qtotal)
-      .def("nlegs", &sym::flat::Tensor::nlegs);
+      .def("nlegs", &sym::flat::Tensor::nlegs)
+      .def("__mul__", [](const sym::flat::Tensor &tensor, const double scale) { return tensor * scale; })
+      .def("__mul__", [](const sym::flat::Tensor &tensor, const std::complex<double> scale) { return tensor * scale; })
+      .def("__rmul__", [](const sym::flat::Tensor &tensor, const double scale) { return tensor * scale; })
+      .def("__truediv__", [](const sym::flat::Tensor &tensor, const double scale)
+      { return tensor * (1.0 / scale); })
+      .def("__imul__", [](sym::flat::Tensor &tensor, const double scale) -> sym::flat::Tensor &
+      { return tensor *= scale; }, py::return_value_policy::reference_internal)
+      .def("__itruediv__", [](sym::flat::Tensor &tensor, const double scale) -> sym::flat::Tensor &
+      { return tensor /= scale; }, py::return_value_policy::reference_internal)
+      .def("__add__", [](const sym::flat::Tensor &left, const sym::flat::Tensor &right)
+      { sym::flat::Tensor out = left; out += right; return out; })
+      .def("__iadd__", [](sym::flat::Tensor &left, const sym::flat::Tensor &right) -> sym::flat::Tensor &
+      { return left += right; }, py::return_value_policy::reference_internal)
+      .def("__sub__", [](const sym::flat::Tensor &left, const sym::flat::Tensor &right)
+      { sym::flat::Tensor out = left; out -= right; return out; })
+      .def("__isub__", [](sym::flat::Tensor &left, const sym::flat::Tensor &right) -> sym::flat::Tensor &
+      { return left -= right; }, py::return_value_policy::reference_internal);
   m.def("flat_random", &sym::flat::random, py::arg("cat"), py::arg("legs"), py::arg("above"),
         py::arg("qtotal"), py::arg("seed") = 0);
   m.def("flat_permute", &sym::flat::permute, py::arg("tensor"), py::arg("order"));
