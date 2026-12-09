@@ -51,7 +51,7 @@ def test_the_window_is_the_tree_engines_bond_operator():
 def test_two_sites_are_the_window():
     '''Closing the automaton over two sites gives the bond operator.'''
     physical = default_physical(u1)
-    sites = heisenberg(u1, 2)
+    sites = heisenberg(u1, 2).tensors
     joined = _engine.flat_contract(sites[0], sites[1], [3], [0])
     joined = _engine.flat_permute(joined, [1, 3, 2, 4, 0, 5])
     expected = window(u1, physical)
@@ -67,7 +67,7 @@ def test_three_sites_are_the_bond_sum():
     second = _engine.flat_einsum('ab,cdef->AbCDef', [one, bond])
     second = _engine.flat_permute(second, [0, 2, 1, 4, 3, 5])
     expected = _engine.flat_add(first, second)
-    sites = heisenberg(u1, 3)
+    sites = heisenberg(u1, 3).tensors
     joined = _engine.flat_contract(sites[0], sites[1], [3], [0])
     joined = _engine.flat_contract(joined, sites[2], [5], [0])
     joined = _engine.flat_permute(joined, [1, 3, 2, 4, 5, 6, 0, 7])
