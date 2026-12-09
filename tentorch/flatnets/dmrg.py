@@ -69,10 +69,9 @@ class DMRG:
     def action(self, vector):
         '''The Hamiltonian of the window applied to a two site tensor.'''
         at = self.center
-        return _engine.flat_einsum('AIe,ePk,kur,IqPJ,Jtus,Bsr->AQTb',
-                                   [self.left[at], self.state.tensors[at],
-                                    self.state.tensors[at + 1], self.operator.tensors[at],
-                                    self.operator.tensors[at + 1], self.right[at + 2]])
+        return _engine.flat_einsum('AIe,IquJ,Jtvs,Bsr,euvr->AQTb',
+                                   [self.left[at], self.operator.tensors[at],
+                                    self.operator.tensors[at + 1], self.right[at + 2], vector])
 
     def update(self, direction: Literal['left', 'right']) -> tuple[float, float]:
         '''One window: the Krylov ground state of the two sites, then the split that truncates it.'''
