@@ -470,6 +470,22 @@ PYBIND11_MODULE(TORCH_EXTENSION_NAME, m)
   m.def("flat_norm", &sym::flat::norm);
   m.def("flat_inner", &sym::flat::inner);
   m.def("flat_flatten", &sym::flat::flatten);
+  m.def("flat_entered", [](const std::shared_ptr<const sym::Group> &cat, std::vector<sym::Leg> legs,
+                           std::vector<bool> above, const sym::Sector &qtotal, py::function entry)
+  {
+    const auto callback = [entry](const std::vector<sym::Sector> &sectors)
+    {
+      py::list list;
+      for (const sym::Sector &sector : sectors)
+      {
+        py::list one;
+        for (const int64_t value : sector) one.append(value);
+        list.append(py::tuple(one));
+      }
+      return entry(py::tuple(list)).cast<at::Tensor>();
+    };
+    return sym::flat::entered(cat, std::move(legs), std::move(above), qtotal, callback);
+  }, py::arg("cat"), py::arg("legs"), py::arg("above"), py::arg("qtotal"), py::arg("entry"));
   m.def("flat_svd", [](const sym::flat::Tensor &tensor, const std::vector<int64_t> &left,
                        const std::optional<int64_t> max_bond, const double tol, const int64_t absorb)
   {

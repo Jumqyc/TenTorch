@@ -102,6 +102,23 @@ namespace sym::flat
     return allocate(cat, std::move(legs), std::move(above), qtotal);
   }
 
+  Tensor entered(const std::shared_ptr<const Group> &cat, std::vector<Leg> legs,
+                 std::vector<bool> above, const Sector &qtotal,
+                 const std::function<at::Tensor(const std::vector<Sector> &)> &entry)
+  {
+    Tensor tensor = allocate(cat, std::move(legs), std::move(above), qtotal);
+    for (auto &[key, block] : tensor.blocks)
+    {
+      std::vector<Sector> sectors;
+      for (size_t at = 0; at < key.size(); ++at) sectors.push_back(tensor.legs.at(at).sector(key.at(at)));
+      at::Tensor data = entry(sectors);
+      if (data.sizes() != block.sizes())
+        throw std::invalid_argument("the callback returned a block of another shape");
+      block.copy_(data.to(block.dtype()));
+    }
+    return tensor;
+  }
+
   Tensor random(const std::shared_ptr<const Group> &cat, std::vector<Leg> legs,
                 std::vector<bool> above, const Sector &qtotal, const int64_t seed)
   {

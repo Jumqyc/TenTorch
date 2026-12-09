@@ -5,6 +5,7 @@
 
 #include <complex>
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <memory>
 #include <vector>
@@ -54,6 +55,21 @@ namespace sym::flat
    */
   Tensor empty(const std::shared_ptr<const Group> &cat, std::vector<Leg> legs,
                std::vector<bool> above, const Sector &qtotal);
+
+  /**
+   * @brief A tensor whose blocks are built one at a time by a callback.
+   * @param cat The group.
+   * @param legs The legs, in the order the data axes read them.
+   * @param above True for each leg on the codomain side.
+   * @param qtotal The charge the tensor carries.
+   * @param entry The callback: it gets the sector of every leg and returns the dense entries of that
+   * block, shaped by the multiplicities of the legs in the order they are given.
+   * @return The tensor.
+   * @throws std::invalid_argument When the callback returns a block of another shape.
+   */
+  Tensor entered(const std::shared_ptr<const Group> &cat, std::vector<Leg> legs,
+                 std::vector<bool> above, const Sector &qtotal,
+                 const std::function<at::Tensor(const std::vector<Sector> &)> &entry);
 
   /**
    * @brief A tensor whose blocks are random complex numbers.
