@@ -222,7 +222,7 @@ def site(cat: Group, physical: Optional[Leg] = None, left: Optional[Leg] = None,
 
 
 def heisenberg(cat: Group, length: int, coupling: float = 1.0,
-               physical: Optional[Leg] = None) -> list:
+               physical: Optional[Leg] = None):
     '''
     The nearest neighbour Heisenberg operator as one tensor per site.
     Args:
@@ -242,4 +242,5 @@ def heisenberg(cat: Group, length: int, coupling: float = 1.0,
     for at in range(length):
         sites.append(site(cat, physical, None if at == 0 else bond,
                           None if at + 1 == length else bond, coupling))
-    return sites
+    from tentorch.flatnets.mpo import MPO
+    return MPO(sites, physical)
