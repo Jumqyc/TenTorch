@@ -70,6 +70,15 @@ Known problems, each with the evidence that found it.
    unchanged at L=16/bond 32, because a sweep's layouts are 51% already in place, 9% fold-only and
    41% general.  The general route is the remaining target; the next lever is the readings the
    contraction asks of the operands it leaves fixed across the Krylov iterations.
+   The readings of one action equation were recorded, 22 layout calls for the five operands: the
+   five laid-out readings are in place, and every combine lays the accumulator out again and the
+   next operand once.  A right operand of a pair always needs a general layout, because `paired`
+   asks it for the summed legs first and the open ones in reverse; that is not a local knob, since
+   removing the reversal breaks the leg bookkeeping of the fold.  A left operand can be in place
+   already.  So the fixed operands that the fold takes as right operands are what a prepared einsum
+   has to cache: one laid-out copy each per window, replayed over the five Krylov iterations.  That
+   needs the fold's leg and label bookkeeping as a plan that can be built once without data, which
+   is the next step.
 
 5. The theory notes still describe the fusion-category picture.
    `doc/tensor.tex` develops $F$, $R$, the pentagon, the Fibonacci category and the anyon chain.
