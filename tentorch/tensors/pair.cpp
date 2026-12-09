@@ -78,26 +78,18 @@ namespace sym
       }
     }
 
-    // The two operands at the layout the block product reads; `check_pairs` has to have run.
-    std::pair<Tensor, Tensor> laid_out(const Tensor &left,
-                                       const Tensor &right,
-                                       const std::vector<int64_t> &left_legs,
-                                       const std::vector<int64_t> &right_legs)
-    {
-      // A block product sums the columns of the left factor against the rows of the right one, so the
-      // summed legs come to the last legs of the domain of the first tensor and the first legs of the
-      // codomain of the second, in the order the pairs come in.  The legs left open of the second
-      // tensor follow in the reverse of their own order, which is where its boundary holds them.  A
-      // tensor that already sits that way is not rewritten, and a side that has to reorder its legs
-      // into that order reads them again, which is a recoupling and no exchange: a contraction is a
-      // composition, so no two strands of one operand cross.
-      std::vector<int64_t> open = without(right.nlegs(), right_legs);
-      std::reverse(open.begin(), open.end());
-      return {left.layout(without(left.nlegs(), left_legs), left_legs),
-              right.layout(right_legs, open)};
-    }
-
   } // namespace
+
+  std::tuple<std::vector<int64_t>, std::vector<int64_t>, std::vector<int64_t>, std::vector<int64_t>>
+  pair_readings(const int64_t left_nlegs,
+                const std::vector<int64_t> &left_legs,
+                const int64_t right_nlegs,
+                const std::vector<int64_t> &right_legs)
+  {
+    std::vector<int64_t> open = without(right_nlegs, right_legs);
+    std::reverse(open.begin(), open.end());
+    return {without(left_nlegs, left_legs), left_legs, right_legs, open};
+  }
 
   std::pair<Tensor, Tensor> paired(const Tensor &left,
                                    const Tensor &right,
@@ -105,7 +97,9 @@ namespace sym
                                    const std::vector<int64_t> &right_legs)
   {
     check_pairs(left, right, left_legs, right_legs);
-    return laid_out(left, right, left_legs, right_legs);
+    const auto [left_above, left_below, right_above, right_below] =
+      pair_readings(left.nlegs(), left_legs, right.nlegs(), right_legs);
+    return {left.layout(left_above, left_below), right.layout(right_above, right_below)};
   }
 
 } // namespace sym

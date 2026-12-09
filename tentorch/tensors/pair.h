@@ -32,4 +32,18 @@ namespace sym
                                    const std::vector<int64_t> &left_legs,
                                    const std::vector<int64_t> &right_legs);
 
+  /**
+   * @brief The readings `paired` puts the two operands in, without laying them out.
+   * @param left_nlegs Number of legs of the first tensor.
+   * @param left_legs The legs of the first tensor that are summed, in the pair order.
+   * @param right_nlegs Number of legs of the second tensor.
+   * @param right_legs The legs of the second tensor that are summed, in the pair order.
+   * @return The legs the first tensor reads as codomain and as domain, then the same for the second.
+   */
+  std::tuple<std::vector<int64_t>, std::vector<int64_t>, std::vector<int64_t>, std::vector<int64_t>>
+  pair_readings(int64_t left_nlegs,
+                const std::vector<int64_t> &left_legs,
+                int64_t right_nlegs,
+                const std::vector<int64_t> &right_legs);
+
 } // namespace sym
