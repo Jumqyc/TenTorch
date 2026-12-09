@@ -22,6 +22,20 @@ namespace sym::flat
 {
 
   /**
+   * @brief The block a leg carries one sector in.
+   * @param leg The leg.
+   * @param sector The sector, which the leg has to carry.
+   * @return The number of the block.
+   * @throws std::out_of_range When the leg carries no block in that sector.
+   */
+  inline int64_t block_of(const Leg &leg, const Sector &sector)
+  {
+    for (int64_t block = 0; block < leg.nblocks(); ++block)
+      if (leg.sector(block) == sector) return block;
+    throw std::out_of_range("the leg carries no block with this sector");
+  }
+
+  /**
    * @brief A tensor with one dense block per assignment of a sector to every leg.
    * @details `key` holds one block index per leg; the data of a block are a dense array whose axes
    * are the multiplicities, one per leg.  A key is kept only when its sectors close to the total

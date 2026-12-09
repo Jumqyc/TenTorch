@@ -7,8 +7,6 @@
 #include <stdexcept>
 #include <string>
 
-#include "layout.h"
-#include "tensor.h"
 
 namespace sym::flat
 {
@@ -299,62 +297,5 @@ namespace sym::flat
     for (auto &[key, block] : tensor.blocks) block.div_(scalar);
     return tensor;
   }
-
-  namespace
-  {
-
-    // The per-leg form of a tree-basis tensor: a codomain leg stays above, a domain leg stays below,
-    // and the data of a tree under a slice of the block are unchanged.
-    Tensor from_tree(const sym::Tensor &tensor)
-    {
-      std::vector<bool> above(tensor.codomain().size(), true);
-      above.resize(tensor.codomain().size() + tensor.domain().size(), false);
-      std::vector<Leg> legs = tensor.codomain();
-      for (const Leg &leg : tensor.domain()) legs.push_back(leg);
-      Tensor out = allocate(tensor.cat(), std::move(legs), std::move(above), tensor.qtotal());
-      const Group &cat = *tensor.cat();
-      for (const BlockKey &key : tensor.keys())
-      {
-        const SideLayout &rows = layouts().side(cat, tensor.codomain(), key.codomain);
-        const SideLayout &columns = layouts().side(cat, tensor.domain(), key.domain);
-        const at::Tensor &block = tensor.block(key.codomain, key.domain, key.copy);
-        for (size_t row = 0; row < rows.trees.size(); ++row)
-        {
-          const FusionTree &row_tree = rows.trees.at(row);
-          std::vector<int64_t> row_key;
-          std::vector<int64_t> row_shape;
-          for (size_t at = 0; at < tensor.codomain().size(); ++at)
-          {
-            const Leg &one = tensor.codomain().at(at);
-            const int64_t block_at = block_of(one, row_tree.sectors.at(at));
-            row_key.push_back(block_at);
-            row_shape.push_back(one.multiplicity(block_at));
-          }
-          for (size_t column = 0; column < columns.trees.size(); ++column)
-          {
-            const FusionTree &column_tree = columns.trees.at(column);
-            std::vector<int64_t> flat_key = row_key;
-            std::vector<int64_t> shape = row_shape;
-            for (size_t at = 0; at < tensor.domain().size(); ++at)
-            {
-              const Leg &one = tensor.domain().at(at);
-              const int64_t block_at = block_of(one, column_tree.sectors.at(at));
-              flat_key.push_back(block_at);
-              shape.push_back(one.multiplicity(block_at));
-            }
-            const int64_t row_span = rows.offsets.at(row + 1) - rows.offsets.at(row);
-            const int64_t column_span = columns.offsets.at(column + 1) - columns.offsets.at(column);
-            out.blocks.at(flat_key) += block.narrow(0, rows.offsets.at(row), row_span)
-                                         .narrow(1, columns.offsets.at(column), column_span)
-                                         .contiguous()
-                                         .reshape(shape);
-          }
-        }
-      }
-      return out;
-    }
-  } // namespace
-
-  Tensor flatten(const ::sym::Tensor &tensor) { return from_tree(tensor); }
 
 } // namespace sym::flat

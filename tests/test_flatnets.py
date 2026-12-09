@@ -1,17 +1,13 @@
 '''The operator construction of the per-leg engine: the Heisenberg bond operator and its MPO.
 
-The window is compared with the tree engine's, and the automaton that chains the windows is checked
-against the bond sum itself.
+The bond operator is compared with its four by four matrix in the spin basis, and the automaton that
+chains the bond operators is checked against the sum of the bonds itself.
 '''
 import torch
 
 from tentorch import Leg, u1
 from tentorch._ext import _engine
-
-from tentorch import Leg, u1
-from tentorch._ext import _engine
 from tentorch.flatnets.heisenberg import default_physical, heisenberg, window
-from tentorch.models.heisenberg import _window
 
 
 def _blocks(tensor):
@@ -48,18 +44,30 @@ def test_the_conjugate_is_materialised():
     conjugate = _engine.flat_conj(tensor)
     # inner is `sum conj(left) * right`, so the value must be `sum conj(block)^2`, which a lazy view
     # would silently read as `sum conj(block) * block` instead.
-    expected = sum((block.conj() ** 2).sum() for block in _engine.flat_sector_blocks(tensor).values())
+    expected = sum((block.conj() ** 2).sum() for block in _blocks(tensor).values())
     assert abs(_engine.flat_inner(tensor, conjugate) - expected) < 1e-12
 
 
-def test_the_window_is_the_tree_engines_bond_operator():
-    '''The bond operator over two sites has the entries of the tree engine's window.'''
+def test_the_window_is_the_heisenberg_bond_operator():
+    '''The entries of the bond operator are the S dot S matrix in the spin basis.'''
     physical = default_physical(u1)
-    expected = _blocks(_engine.flat_flatten(_window(u1, physical)))
+    up, down = (1,), (-1,)
+    # the spin basis in the order up up, up down, down up, down down
+    expected = {
+        (up, up, up, up): 0.25,
+        (up, down, up, down): -0.25,
+        (down, up, down, up): -0.25,
+        (down, down, down, down): 0.25,
+        (up, down, down, up): 0.5,
+        (down, up, up, down): 0.5,
+    }
     got = _blocks(window(u1, physical))
-    assert set(expected) == set(got)
-    for key in expected:
-        assert torch.allclose(expected[key], got[key], atol = 1e-12, rtol = 1e-12)
+    for key, value in expected.items():
+        assert key in got, key
+        assert abs(complex(got[key].reshape(-1)[0]) - value) < 1e-12, key
+    for key, data in got.items():
+        if key not in expected:
+            assert abs(complex(data.reshape(-1)[0])) < 1e-12, key
 
 
 def test_two_sites_are_the_window():
@@ -68,8 +76,7 @@ def test_two_sites_are_the_window():
     sites = heisenberg(u1, 2).tensors
     joined = _engine.flat_contract(sites[0], sites[1], [3], [0])
     joined = _engine.flat_permute(joined, [1, 3, 2, 4, 0, 5])
-    expected = window(u1, physical)
-    assert _same(expected, joined, 4)
+    assert _same(window(u1, physical), joined, 4)
 
 
 def test_three_sites_are_the_bond_sum():

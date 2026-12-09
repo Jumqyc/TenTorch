@@ -10,7 +10,6 @@
 #include <utility>
 #include <vector>
 
-#include "layout.h"
 
 namespace sym::flat
 {

@@ -488,7 +488,6 @@ PYBIND11_MODULE(TORCH_EXTENSION_NAME, m)
   m.def("flat_layout", &sym::flat::layout, py::arg("tensor"), py::arg("above"), py::arg("below"));
   m.def("flat_norm", &sym::flat::norm);
   m.def("flat_inner", &sym::flat::inner);
-  m.def("flat_flatten", &sym::flat::flatten);
   m.def("flat_entered", [](const std::shared_ptr<const sym::Group> &cat, std::vector<sym::Leg> legs,
                            std::vector<bool> above, const sym::Sector &qtotal, py::function entry)
   {
