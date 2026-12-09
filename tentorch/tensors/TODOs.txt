@@ -52,6 +52,17 @@ Known problems, each with the evidence that found it.
    sweep (planning 42%, applying 38%) while the block products are 1%.  The plan is a per-side tree
    transition matrix computed once from the vertices, applied as a small matmul, with a fold-only
    route for cut turns and a prepared einsum that lays the fixed operands out once per window.
+   The transition was built and checked: a unitary over the trees of one side, computed from the
+   exchange tables, agrees with the fold on u1, su2 and su3 for every permutation of three legs, to
+   1e-12.  Wiring it in made the sweep slower, both as a direct matmul over the trees of the all-up
+   boundary and as cached coefficients feeding the existing run lists: 3.27 to 3.49 and 4.09 s at
+   L=32/bond 64, so both were reverted.  The per-call cost of the key, the copied tree lists and the
+   per-tree-pair passes outweighs the coefficient arithmetic they save.
+   Profiling the plan build at L=32/bond 64, per sweep: exchange coefficients 0.28 s, exchange run
+   lists 0.36 s, bends 0.55 s, applying the plans 1.28 s.  The route's number of steps and the data
+   pass are the target, not the coefficients: a fold-only route for readings that are a rotation of
+   the current boundary removes most bends and exchanges of a sweep, and laying the fixed operands
+   of a window out once removes the repeated applies.
 
 5. The theory notes still describe the fusion-category picture.
    `doc/tensor.tex` develops $F$, $R$, the pentagon, the Fibonacci category and the anyon chain.
