@@ -106,7 +106,8 @@ class MPS:
         if not 0 <= at < self.L - 1:
             raise IndexError(f'index {at} has no site to its right in a chain of {self.L} sites')
         factor, rest = _engine.flat_qr(self.tensors[at], [0, 1])
-        self.tensors[at] = factor
+        # a site reads (bond, physical, bond), so the new bond goes below on the left factor
+        self.tensors[at] = _engine.flat_layout(factor, [0, 1], [2])
         joined = _engine.flat_contract(rest, self.tensors[at + 1], [1], [0])
         self.tensors[at + 1] = _engine.flat_layout(joined, [0, 1], [2])
         self.center = at + 1
@@ -117,7 +118,8 @@ class MPS:
             raise IndexError(f'index {at} has no site to its left in a chain of {self.L} sites')
         factor, rest = _engine.flat_rq(self.tensors[at], [0])
         self.tensors[at] = _engine.flat_layout(rest, [0, 1], [2])
-        self.tensors[at - 1] = _engine.flat_contract(self.tensors[at - 1], factor, [2], [0])
+        joined = _engine.flat_contract(self.tensors[at - 1], factor, [2], [0])
+        self.tensors[at - 1] = _engine.flat_layout(joined, [0, 1], [2])
         self.center = at - 1
 
     def move_center(self, at: int) -> None:

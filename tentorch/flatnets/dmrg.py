@@ -47,14 +47,14 @@ class DMRG:
         '''The environment of the cut `at + 1`, from the one at `at`.'''
         ket = self.state.tensors[at]
         site = self.operator.tensors[at]
-        return _engine.flat_einsum('BvK,KPn,BqC,VQpW->Cwn',
+        return _engine.flat_einsum('AIe,ePk,aqB,IqPJ->Bjk',
                                    [left, ket, _engine.flat_conj(ket), site])
 
     def _advance_right(self, right, at: int):
         '''The environment of the cut `at`, from the one at `at + 1`.'''
         ket = self.state.tensors[at]
         site = self.operator.tensors[at]
-        return _engine.flat_einsum('bVK,nPK,eqb,WQpV->eWn',
+        return _engine.flat_einsum('bVK,nPK,eqb,WQpV->eWN',
                                    [right, _engine.flat_conj(ket), ket, site])
 
     def cache_environments(self) -> None:
@@ -69,9 +69,10 @@ class DMRG:
     def action(self, vector):
         '''The Hamiltonian of the window applied to a two site tensor.'''
         at = self.center
-        return _engine.flat_einsum('EIa,IPqj,jRsk,Fkb,AQsb->EPRf',
-                                   [self.left[at], self.operator.tensors[at],
-                                    self.operator.tensors[at + 1], self.right[at + 2], vector])
+        return _engine.flat_einsum('AIe,ePk,kur,IqPJ,Jtus,Bsr->AQTb',
+                                   [self.left[at], self.state.tensors[at],
+                                    self.state.tensors[at + 1], self.operator.tensors[at],
+                                    self.operator.tensors[at + 1], self.right[at + 2]])
 
     def update(self, direction: Literal['left', 'right']) -> tuple[float, float]:
         '''One window: the Krylov ground state of the two sites, then the split that truncates it.'''
