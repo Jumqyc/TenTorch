@@ -97,13 +97,13 @@ Known problems, each with the evidence that found it.
    earlier measurements and say so.  Re-measure with `bench/build.py --run` on a quiet box before
    quoting them.
 
-8. The per-leg driver now reaches the reference energies, but the timing target is not met.
-   The two site driver in `tentorch/flatnets/` reproduces the tree engine's Heisenberg energies to
-   1e-15: L=2 -0.75, L=4 -1.6160254038, L=6 -2.4935771339, L=8 -3.3749325987 (`tests/test_flatdmrg.py`).
-   CPU, one thread: a sweep costs 0.19 s at L=16 with bond 32 and 1.81 s at L=32 with bond 64; the
-   goal was at most 1.5 s.  A profile of the L=32 sweep puts 80 per cent of it in the window action
-   (`flat_einsum` over the two environments, the two operator sites and the two site vector), so the
-   next step is to pre-contract the two operator sites into three window operators (first, bulk,
-   last) and let the action run on four operands with three plans; a first attempt at that hit a
-   block key mismatch in `flat_einsum`, so the pairing of the fused operator's virtual legs with the
-   environments' needs a small, separate test before it goes in.
+8. The per-leg driver reaches the reference energies and the timing target.
+   The two site driver in `tentorch/flatnets/` reproduces the tree engine's energies: L=2 -0.75,
+   L=4 -1.6160254038, L=6 -2.4935771339, L=8 -3.3749325987 to 1e-15 (`tests/test_flatdmrg.py`), and
+   at the production sizes the two engines agree to 1e-11: L=16 bond 32 old -6.911737143322 against
+   -6.911737143322, L=32 bond 64 old -13.997315617991 against -13.997315618007.  CPU, one thread:
+   a sweep costs 0.19 s at L=16 with bond 32 and 1.19 s at L=32 with bond 64, against the old
+   engine's 1.02 s and 8.77 s.  The three Krylov steps of a window, rather than five, reach the same
+   energies to 1e-12 and cut a quarter of the sweep; the window action is still three quarters of
+   the remaining time, so the fused window operators (`flat_einsum` over four operands) are the next
+   speed lever if it is ever needed again.

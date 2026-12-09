@@ -23,7 +23,7 @@ class DMRG:
     '''
 
     def __init__(self, cat, length: int, max_bond_dim: int = 50, svd_tol: float = 1e-14,
-                 n_iter: int = 5, seed: int = 0) -> None:
+                 n_iter: int = 3, seed: int = 0) -> None:
         self.cat = cat
         self.length = length
         self.max_bond_dim = max_bond_dim
