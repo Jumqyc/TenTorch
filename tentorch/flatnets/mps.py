@@ -19,7 +19,7 @@ def identity(cat: Group, bond: Leg, middle: Leg, left: bool = True) -> Tensor:
       The tensor over the legs `(bond, middle, bond)`, with the sides `(above, above, below)` at the
       left end and `(below, above, above)` at the right one.
     '''
-    above = [True, not left, False] if left else [False, True, True]
+    above = [True, False, False] if left else [False, True, True]
     def entry(sectors):
         shape = (bond.multiplicity(_block_of(bond, tuple(sectors[0]))),
                  middle.multiplicity(_block_of(middle, tuple(sectors[1]))),

@@ -47,14 +47,14 @@ class DMRG:
         '''The environment of the cut `at + 1`, from the one at `at`.'''
         ket = self.state.tensors[at]
         site = self.operator.tensors[at]
-        return _engine.flat_einsum('BvK,KPk,BqC,VQpW->Cwk',
+        return _engine.flat_einsum('BvK,KPn,BqC,VQpW->Cwn',
                                    [left, ket, _engine.flat_conj(ket), site])
 
     def _advance_right(self, right, at: int):
         '''The environment of the cut `at`, from the one at `at + 1`.'''
         ket = self.state.tensors[at]
         site = self.operator.tensors[at]
-        return _engine.flat_einsum('bVK,kPK,eqb,WQpV->eWk',
+        return _engine.flat_einsum('bVK,nPK,eqb,WQpV->eWn',
                                    [right, _engine.flat_conj(ket), ket, site])
 
     def cache_environments(self) -> None:

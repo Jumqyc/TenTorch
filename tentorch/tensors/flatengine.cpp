@@ -235,7 +235,9 @@ namespace sym::flat
     Tensor out = tensor;
     out.qtotal = tensor.cat->dual(tensor.qtotal);
     for (size_t at = 0; at < out.above.size(); ++at) out.above.at(at) = !out.above.at(at);
-    for (auto &[key, block] : out.blocks) block = block.conj();
+    // The kernel reads block data through raw pointers, so the conjugate has to be materialised;
+    // `at::Tensor::conj` alone is a lazy view whose flag a raw read would drop.
+    for (auto &[key, block] : out.blocks) block = block.conj().resolve_conj();
     return out;
   }
 

@@ -7,6 +7,9 @@ import torch
 
 from tentorch import Leg, u1
 from tentorch._ext import _engine
+
+from tentorch import Leg, u1
+from tentorch._ext import _engine
 from tentorch.flatnets.heisenberg import default_physical, heisenberg, window
 from tentorch.models.heisenberg import _window
 
@@ -36,6 +39,17 @@ def _identity(cat, physical):
         data[0, 0] = 1.0 if sectors[0] == sectors[1] else 0.0
         return data
     return _engine.flat_entered(cat, [physical, physical], [True, False], (0,), entry)
+
+
+def test_the_conjugate_is_materialised():
+    '''The tensor read through `flat_conj` is the entrywise conjugate, not a lazy view.'''
+    leg = Leg(u1, [(0,), (1,), (-1,)], (2, 2, 2))
+    tensor = _engine.flat_random(u1, [leg, leg], [True, False], (0,), 7)
+    conjugate = _engine.flat_conj(tensor)
+    # inner is `sum conj(left) * right`, so the value must be `sum conj(block)^2`, which a lazy view
+    # would silently read as `sum conj(block) * block` instead.
+    expected = sum((block.conj() ** 2).sum() for block in _engine.flat_sector_blocks(tensor).values())
+    assert abs(_engine.flat_inner(tensor, conjugate) - expected) < 1e-12
 
 
 def test_the_window_is_the_tree_engines_bond_operator():
