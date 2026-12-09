@@ -94,52 +94,6 @@ namespace sym
   };
 
   /**
-   * @brief One left-nested fusion order of a side, $((l_0 l_1) l_2) \cdots$.
-   * @details A side of $n$ legs has $n - 1$ vertices, one per fusion, and the last vertex produces
-   * the coupled charge.  `inner[k]` is the outcome of vertex $k$, for $k < n - 2$, and
-   * `copies[k]` is the vertex of that fusion the tree realises, in $[0, N^{c_k}_{c_{k-1} l_k})$.
-   *
-   * The sectors are the charges the legs contribute, so a tree never carries a direction flag and
-   * `validate` reads the tree alone.  A tree holds no group: it is data, it copies and compares
-   * without a virtual call, and the group is an argument of every function that reads it.
-   *
-   * The side with no legs is the unit.  Its tree has no sector, no coupling and no copy, and it
-   * couples to the trivial charge: a tensor with one side empty has the blocks of its other side.
-   */
-  struct FusionTree
-  {
-    std::vector<Sector> sectors;
-    std::vector<Sector> inner;
-    std::vector<int64_t> copies;
-    Sector coupled;
-
-    // Number of legs on the side.
-    int64_t size() const { return static_cast<int64_t>(sectors.size()); }
-
-    /**
-     * @brief The couplings $c_0, \ldots, c_{n-1}$, where $c_k$ couples legs $0$ to $k$.
-     * @return $n$ entries: the first leg, then `inner`, then `coupled`.
-     */
-    std::vector<Sector> chain() const;
-
-    bool operator==(const FusionTree &other) const;
-    bool operator!=(const FusionTree &other) const { return !(*this == other); }
-    bool operator<(const FusionTree &other) const;
-
-  };
-
-  /**
-   * @brief Check a tree against a group.
-   * @param group The group.
-   * @param tree The tree.
-   * @throws std::invalid_argument When the tree has the wrong number of couplings or copies, when a
-   * vertex fuses to a charge the group does not allow, or when a copy index is out of range.
-   * @details One check for the whole engine.  It is not a constructor: the engine builds trees in
-   * inner loops and validates them where a mistake would be made.
-   */
-  void validate(const Group &group, const FusionTree &tree);
-
-  /**
    * @brief The charges a side can couple to.
    * @param group The group.
    * @param legs The legs of the side, in order.
@@ -147,32 +101,6 @@ namespace sym
    * group produce them.  The side with no legs couples to the trivial charge only.
    */
   std::vector<Sector> reachable_charges(const Group &group, const std::vector<Leg> &legs);
-
-  /**
-   * @brief Every tree over a side that couples to one charge.
-   * @param group The group.
-   * @param legs The legs of the side, in order; every block of every leg is a choice.
-   * @param coupled The charge the trees couple to.
-   * @return The trees, in the order the blocks of the legs and the fusion outcomes are explored, so
-   * that the order is a function of the group data alone.
-   */
-  std::vector<FusionTree> fusion_trees(const Group &group,
-                                       const std::vector<Leg> &legs,
-                                       const Sector &coupled);
-
-  /**
-   * @brief The tree with its last vertex removed, which is the tree of the side that loses a leg.
-   * @param group The group, which decides what the remaining legs couple to.
-   * @param tree The tree to trim; it has to have at least one leg.
-   * @return The tree over one leg fewer whose root is the charge the remaining legs fuse to.
-   * @details The last vertex is the one the leg hangs from, so the leg's sector, the copy it runs
-   * over and the charge through it are the three entries that go, and the root of the result is the
-   * charge the vertex before it carries: the trivial charge for a side that had one leg, the sector
-   * of the first leg for one that had two, and the last inner charge otherwise.
-   */
-  FusionTree trimmed(const Group &group, const FusionTree &tree);
-
-  // The sector as it is written in a message, `(0,)` for one component and `(0, 0)` for two.
   std::string render(const Sector &sector);
   std::string render_list(const std::vector<Sector> &sectors);
   std::string render_copies(const std::vector<int64_t> &values);

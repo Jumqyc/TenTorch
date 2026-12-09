@@ -58,7 +58,7 @@ _engine = _extension
 Sector = tuple[int, ...]
 """One sector label: one integer per conserved charge of the group."""
 
-# the groups
+# the groups and the leg every layer reads
 Group = _extension.Group
 AbelianGroup = _extension.AbelianGroup
 NoSymmetry = _extension.NoSymmetry
@@ -74,30 +74,6 @@ fermion_parity = _extension.fermion_parity
 su2 = _extension.su2
 su3 = _extension.su3
 
-# the legs, the trees and the tensors
 Leg = _extension.Leg
-FusionTree = _extension.FusionTree
 Outcome = _extension.Outcome
-BlockKey = _extension.BlockKey
-Tensor = _extension.Tensor
-validate = _extension.validate
 reachable_charges = _extension.reachable_charges
-fusion_trees = _extension.fusion_trees
-block_keys = _extension.block_keys
-codomain_legs = _extension.codomain_legs
-domain_legs = _extension.domain_legs
-
-# the contraction, the scalar products and the splittings
-contract = _extension.contract
-einsum = _extension.einsum
-inner = _extension.inner
-norm = _extension.norm
-is_close = _extension.is_close
-svd = _extension.svd
-svdvals = _extension.svdvals
-qr = _extension.qr
-rq = _extension.rq
-window_chain = _extension.window_chain
-WindowChain = _extension.WindowChain
-
-clear_caches = _extension.clear_caches

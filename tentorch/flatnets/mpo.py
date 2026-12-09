@@ -1,7 +1,10 @@
 '''The matrix product operator of the per-leg engine: one tensor per site.'''
-from typing import Iterable
+from typing import Iterable, TYPE_CHECKING
 
-from tentorch._ext import Leg, Tensor
+from tentorch._ext import Leg, _engine
+
+if TYPE_CHECKING:
+    from tentorch._ext import FlatTensor as Tensor
 
 
 class MPO:

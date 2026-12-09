@@ -1,9 +1,12 @@
 '''The matrix product state of the per-leg engine, in the mixed canonical form of its centre.'''
-from typing import Iterable, Optional
+from typing import Iterable, Optional, TYPE_CHECKING
 
 import torch
 
-from tentorch._ext import Group, Leg, Tensor, _engine, reachable_charges
+from tentorch._ext import Group, Leg, _engine, reachable_charges
+
+if TYPE_CHECKING:
+    from tentorch._ext import FlatTensor as Tensor
 
 
 def identity(cat: Group, bond: Leg, middle: Leg, left: bool = True) -> Tensor:

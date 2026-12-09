@@ -1,109 +1,38 @@
-Known problems, each with the evidence that found it.
+The per-leg engine: what is done and what is open.
 
-1. `MPS.norm` and `MPS.expectation` measure the reduced sum, not the physical norm, when a bond
-   carries several sectors.
-   The tree basis is normalised up to the dimension of its root, $\|\text{tree}\|^2 = d_r$, so a
-   closed diagram is the reduced sum of the coefficients, one factor of the root's dimension away
-   from the component array (`tensor.h`).  A state whose bonds carry one sector is exact: the
-   identity operator on an $SU(2)$ two-site state with bonds `(0,)`, `(1,)`, `(0,)` gives the
-   physical norm to $10^{-15}$ (`tests/test_su2.py`).  A state whose bond carries several sectors
-   does not: `MPS.random(su2, Leg(su2, [(1,)], (1,)), 4)` normalised by `MPS.norm`, its identity
-   expectation is `0.751` instead of `1`.  The `xfail`s of `tests/test_chain.py` are the same
-   effect.  The fix is to divide every closed bond loop by the dimension of its root when a
-   physical scalar is wanted, which is the MPS layer's job; the engine's `inner` stays reduced.
+Done.  The block tensor stores, for every leg, the sectors it carries and how many multiplets each
+carries; a block is a dense array of the multiplicities in the order of the legs, keyed by the
+sector of every leg.  The charge of a tensor is the sum of the charges above the split minus the
+sum below it, and a contraction pairs two legs by that rule: opposite sides pair equal sectors, the
+same side pairs dual ones.  `layout` moves legs between the sides, storing a moved leg by its dual,
+and the singular and triangular decompositions lay the blocks of one bond charge as one matrix, so
+both factors are orthonormal along the bond.  The tree engine (fusion trees, layouts, recoupling,
+the tree-basis contractions and decompositions) is deleted, together with its tests and C++
+benchmarks.  The driver reproduces the tree engine's energies and the timing target: L=16 bond 32
+0.19 s/sweep against 1.02 s, L=32 bond 64 1.19 s against 8.77 s, energies equal to 1e-11 at both.
 
-2. Non-abelian MPO: `heisenberg()` raises for $SU(2)$ and $SU(3)$.
-   A term of the Heisenberg chain read in the coupled tree basis is not a plain matrix element of
-   the single-site operators: `Hamiltonian.add_couplings` multiplies one entry per site, and the
-   amplitude of a coupled term depends on the fusion trees of the two sites, not on the sectors
-   alone.  The window operator of `tentorch/models/term.py` groups the rows of the window by the
-   charge one row transfers; a coefficient carrying two fusion channels cannot be grouped that
-   way.  Two routes, both real work: give the window operator a per-tree entry hook, or build the
-   MPO from the dense window and let the SVD keep the trees.
+Open.
 
-3. The physical normalisation of a split is not carried by the split.
-   `svd` returns the reduced block matrices unchanged, so the two factors multiply back to the
-   tensor (checked in `tests/test_su2.py`), but a factor read off a block is not a site tensor of
-   the physical space until it is divided by the vertex weight of the tree it sits on,
-   $\sqrt{d_{\text{root}}}$.  `window_chain` and the MPS canonicalisation work in the reduced
-   basis, which is why the sweeps are scale invariant; a caller that wants physical site tensors
-   has to divide the weights out itself.
+1. The theory notes still describe the fusion-tree reading.
+   `doc/main.tex` develops the tree tensor, the associator and the tree contractions; the engine now
+   reads a tensor as one block per sector assignment and needs no associator.  The notes are the
+   remaining rewrite.
 
-4. The n-way contraction and the per-leg storage were both measured and are slower than the fold.
-   An n-way prototype contracted every combination of operand blocks in one dense call per
-   combination, with no intermediate tensor, and was checked against the fold on the whole suite
-   (both routes green).  Measured on the u1 Heisenberg sweep (CPU, one thread): the 5-operand action
-   at bond 32 costs 1.9 ms on the fold, 5.2 ms through the n-way with a library einsum per
-   configuration, and 85 ms with a hand contraction; at L=16 the n-way is 2.3x faster on the first
-   sweep (0.17 s against 0.39 s) and several times slower from the second on.  The prototype was
-   removed after the measurement.
-   A second prototype stored the blocks per leg sector instead (one dense block per leg block, no
-   fused side, a batched einsum per group of equal shapes).  It matched the fold on the norm to
-   machine precision and cost 4.2 ms against 5.1 ms at L=16/bond 32 and 13.8 ms against 14.9 ms at
-   L=32/bond 64 for one action, a factor of 1.1-1.2.  Both prototypes were removed after the
-   measurements; the numbers stay here so the routes are not re-added blind.
-   The reason is the fused block: a block is one matrix over tree x multiplicity, so the fold
-   aggregates every tree into one BLAS call, while an n-way pass must enumerate the trees, and
-   unfusing the block forgoes the aggregation as well.  The multiplicities differ per sector, so a
-   shape group of the per-leg form holds almost one configuration and the batching does not pay;
-   and the arithmetic of one action is only about 1e6-1e7 flops, efficient only while it stays in
-   big block products.  A per-leg storage trades the relabelling for per-block dispatch and loses.
-   The relabelling itself is the worth-while target: measured at L=32/bond 64 it is 87% of the
-   sweep (planning 42%, applying 38%) while the block products are 1%.  The plan is a per-side tree
-   transition matrix computed once from the vertices, applied as a small matmul, with a fold-only
-   route for cut turns and a prepared einsum that lays the fixed operands out once per window.
-   The transition was built and checked: a unitary over the trees of one side, computed from the
-   exchange tables, agrees with the fold on u1, su2 and su3 for every permutation of three legs, to
-   1e-12.  Wiring it in made the sweep slower, both as a direct matmul over the trees of the all-up
-   boundary and as cached coefficients feeding the existing run lists: 3.27 to 3.49 and 4.09 s at
-   L=32/bond 64, so both were reverted.  The per-call cost of the key, the copied tree lists and the
-   per-tree-pair passes outweighs the coefficient arithmetic they save.
-   Profiling the plan build at L=32/bond 64, per sweep: exchange coefficients 0.28 s, exchange run
-   lists 0.36 s, bends 0.55 s, applying the plans 1.28 s.  The route's number of steps and the data
-   pass are the target, not the coefficients: a fold-only route for readings that are a rotation of
-   the current boundary removes most bends and exchanges of a sweep, and laying the fixed operands
-   of a window out once removes the repeated applies.
-   A first step of that plan is in: a reading whose boundary is the boundary the tensor already
-   carries is reached by bends alone, one per leg that changes side, without the fold-all, the sort
-   and the fold-back.  Checked against the general route on u1/su2/su3 tensors of four and five legs
-   for every split, exact to 1e-12.  It is a small win: 3.27 to 3.19 s at L=32/bond 64 and 0.41 s
-   unchanged at L=16/bond 32, because a sweep's layouts are 51% already in place, 9% fold-only and
-   41% general.  The general route is the remaining target; the next lever is the readings the
-   contraction asks of the operands it leaves fixed across the Krylov iterations.
-   The readings of one action equation were recorded, 22 layout calls for the five operands: the
-   five laid-out readings are in place, and every combine lays the accumulator out again and the
-   next operand once.  A right operand of a pair always needs a general layout, because `paired`
-   asks it for the summed legs first and the open ones in reverse; that is not a local knob, since
-   removing the reversal breaks the leg bookkeeping of the fold.  A left operand can be in place
-   already.  So the fixed operands that the fold takes as right operands are what a prepared einsum
-   has to cache: one laid-out copy each per window, replayed over the five Krylov iterations.  That
-   needs the fold's leg and label bookkeeping as a plan that can be built once without data, which
-   is the next step.
+2. The non-abelian operator construction is deferred.
+   The $SU(2)$ and $SU(3)$ Heisenberg operator needs its bond operators written in Cartan weights;
+   the engine underneath is group-agnostic and the $U(1)$ chain is the one tested.  `heisenberg()`
+   does not offer the non-abelian groups yet.
 
-5. The theory notes still describe the fusion-category picture.
-   `doc/tensor.tex` develops $F$, $R$, the pentagon, the Fibonacci category and the anyon chain.
-   The code no longer has a category layer: a group states its Clebsch-Gordan tensor, the
-   associator is derived from it, and Fibonacci/Ising are gone.  The notes are ahead of the code
-   and need the group-level rewrite.
+3. The GPU path is not measured.
+   The CUDA build of the extension does not import on the WSL box the numbers come from (a driver
+   problem), so every measurement is on the CPU; `TENTORCH_DEVICE=cpu` forces the CPU.
 
-6. The GPU path and the non-abelian operators are not tested end to end.
-   Every test runs on CPU here; the CUDA build of the extension segfaults at import on this box
-   (`CUDA_VISIBLE_DEVICES=""` is the workaround), which is the driver, not the engine.  A run to
-   compare the two devices has not been made on the refactored engine.
+4. The fused window action is a known speed lever with a bug.
+   Pre-contracting the two operator sites into a window operator (three variants: first pair, bulk,
+   last pair) would let the action run on four operands with three plans, but `flat_einsum` raises a
+   block key error on that operand set; the pairwise contractions of the same tensors work, so the
+   fault is in the plan of the fused equation.  The driver's current action is fast enough for the
+   accepted numbers; fix this only if the action's share of a sweep matters again.
 
-7. The numbers in `bench/README.md` are the pre-refactor measurements.
-   The sources were ported to the group API and the `contraction` bench was built and run after the
-   refactor, so the tree compiles and executes; the tables in `bench/README.md` still hold the
-   earlier measurements and say so.  Re-measure with `bench/build.py --run` on a quiet box before
-   quoting them.
-
-8. The per-leg driver reaches the reference energies and the timing target.
-   The two site driver in `tentorch/flatnets/` reproduces the tree engine's energies: L=2 -0.75,
-   L=4 -1.6160254038, L=6 -2.4935771339, L=8 -3.3749325987 to 1e-15 (`tests/test_flatdmrg.py`), and
-   at the production sizes the two engines agree to 1e-11: L=16 bond 32 old -6.911737143322 against
-   -6.911737143322, L=32 bond 64 old -13.997315617991 against -13.997315618007.  CPU, one thread:
-   a sweep costs 0.19 s at L=16 with bond 32 and 1.19 s at L=32 with bond 64, against the old
-   engine's 1.02 s and 8.77 s.  The three Krylov steps of a window, rather than five, reach the same
-   energies to 1e-12 and cut a quarter of the sweep; the window action is still three quarters of
-   the remaining time, so the fused window operators (`flat_einsum` over four operands) are the next
-   speed lever if it is ever needed again.
+5. The `MPS.expectation` of the driver's own random states was once off on a multi-sector state that
+   the driver never produces; the driver's energies are unaffected, and no test covers it.

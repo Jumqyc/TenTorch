@@ -16,21 +16,9 @@ SOURCES = (os.path.join(HERE, 'bindings.cpp'),
            os.path.join(HERE, '..', 'symmetry', 'cat', 'su2', 'su2.cpp'),
            os.path.join(HERE, '..', 'symmetry', 'cat', 'su3', 'su3.cpp'),
            os.path.join(HERE, '..', 'symmetry', 'tree', 'tree.cpp'),
-           os.path.join(HERE, '..', 'tensors', 'layout.cpp'),
-           os.path.join(HERE, '..', 'tensors', 'regroup.cpp'),
-           os.path.join(HERE, '..', 'tensors', 'cache.cpp'),
-           os.path.join(HERE, '..', 'tensors', 'place.cpp'),
-           os.path.join(HERE, '..', 'tensors', 'tensor.cpp'),
-           os.path.join(HERE, '..', 'tensors', 'pair.cpp'),
-           os.path.join(HERE, '..', 'tensors', 'window.cpp'),
            os.path.join(HERE, '..', 'tensors', 'flatengine.cpp'),
            os.path.join(HERE, '..', 'tensors', 'flatsvd.cpp'),
-           os.path.join(HERE, '..', 'tensors', 'flatcontract.cpp'),
-           os.path.join(HERE, '..', 'tensors', 'perleg.cpp'),
-           os.path.join(HERE, '..', 'linalg', 'graded', 'contract.cpp'),
-           os.path.join(HERE, '..', 'linalg', 'graded', 'svd.cpp'),
-           os.path.join(HERE, '..', 'linalg', 'graded', 'compare.cpp'),
-           os.path.join(HERE, '..', 'linalg', 'graded', 'einsum.cpp'))
+           os.path.join(HERE, '..', 'tensors', 'flatcontract.cpp'))
 HEADERS = tuple(sorted(glob.glob(os.path.join(HERE, '..', '**', '*.h'), recursive = True)))
 PCH = os.path.join(HERE, 'pch.h')
 PCH_OUTPUT = PCH + '.gch'
