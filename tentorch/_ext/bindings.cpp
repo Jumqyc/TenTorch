@@ -20,6 +20,7 @@
 #include "../symmetry/cat/su3/su3.h"
 #include "../symmetry/tree/tree.h"
 #include "../tensors/flatengine.h"
+#include "../tensors/flatsvd.h"
 #include "../tensors/flatcontract.h"
 #include "../tensors/perleg.h"
 #include "../tensors/tensor.h"
@@ -469,6 +470,24 @@ PYBIND11_MODULE(TORCH_EXTENSION_NAME, m)
   m.def("flat_norm", &sym::flat::norm);
   m.def("flat_inner", &sym::flat::inner);
   m.def("flat_flatten", &sym::flat::flatten);
+  m.def("flat_svd", [](const sym::flat::Tensor &tensor, const std::vector<int64_t> &left,
+                       const std::optional<int64_t> max_bond, const double tol, const int64_t absorb)
+  {
+    sym::flat::Split split = sym::flat::svd(tensor, left, max_bond, tol, absorb);
+    return py::make_tuple(std::move(split.first), std::move(split.values), std::move(split.second));
+  }, py::arg("tensor"), py::arg("left"), py::arg("max_bond") = py::none(), py::arg("tol") = 0.0,
+     py::arg("absorb") = 0);
+  m.def("flat_svdvals", &sym::flat::svdvals, py::arg("tensor"), py::arg("left"));
+  m.def("flat_qr", [](const sym::flat::Tensor &tensor, const std::vector<int64_t> &left)
+  {
+    sym::flat::Decomposition split = sym::flat::qr(tensor, left);
+    return py::make_tuple(std::move(split.first), std::move(split.second));
+  }, py::arg("tensor"), py::arg("left"));
+  m.def("flat_rq", [](const sym::flat::Tensor &tensor, const std::vector<int64_t> &left)
+  {
+    sym::flat::Decomposition split = sym::flat::rq(tensor, left);
+    return py::make_tuple(std::move(split.first), std::move(split.second));
+  }, py::arg("tensor"), py::arg("left"));
   m.def("flat_contract", &sym::flat::contract, py::arg("left"), py::arg("right"),
         py::arg("left_legs"), py::arg("right_legs"));
   m.def("flat_einsum", &sym::flat::einsum, py::arg("spec"), py::arg("operands"));
