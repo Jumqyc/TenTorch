@@ -55,7 +55,7 @@ class DMRG:
         ket = self.state.tensors[at]
         site = self.operator.tensors[at]
         return _engine.flat_einsum('bVK,nPK,eqb,WQpV->eWN',
-                                   [right, _engine.flat_conj(ket), ket, site])
+                                   [right, ket, _engine.flat_conj(ket), site])
 
     def cache_environments(self) -> None:
         '''Rebuild both environment sets from the current state.'''

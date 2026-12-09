@@ -418,7 +418,7 @@ namespace sym::flat
         std::vector<int64_t> one_shape = group.left_shape;
         one_shape.push_back(group.kept);
         first_block.narrow(first_block.dim() - 1, group.offset, group.kept)
-          .copy_(one.narrow(0, 0, group.kept).reshape(one_shape));
+          .copy_(one.narrow(1, 0, group.kept).reshape(one_shape));
         for (const Part &part : group.parts)
         {
           std::vector<int64_t> second_key{bond_block};
