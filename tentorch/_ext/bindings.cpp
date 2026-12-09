@@ -20,6 +20,7 @@
 #include "../symmetry/cat/su3/su3.h"
 #include "../symmetry/tree/tree.h"
 #include "../tensors/flatengine.h"
+#include "../tensors/flatcontract.h"
 #include "../tensors/perleg.h"
 #include "../tensors/tensor.h"
 
@@ -458,14 +459,19 @@ PYBIND11_MODULE(TORCH_EXTENSION_NAME, m)
         py::arg("follow"), py::arg("right"), py::arg("vector"), py::arg("repeats") = 3);
   py::class_<sym::flat::Tensor>(m, "FlatTensor")
       .def_readonly("legs", &sym::flat::Tensor::legs)
+      .def_readonly("above", &sym::flat::Tensor::above)
       .def_readonly("qtotal", &sym::flat::Tensor::qtotal)
       .def("nlegs", &sym::flat::Tensor::nlegs);
-  m.def("flat_random", &sym::flat::random, py::arg("cat"), py::arg("legs"), py::arg("qtotal"),
-        py::arg("seed") = 0);
+  m.def("flat_random", &sym::flat::random, py::arg("cat"), py::arg("legs"), py::arg("above"),
+        py::arg("qtotal"), py::arg("seed") = 0);
   m.def("flat_permute", &sym::flat::permute, py::arg("tensor"), py::arg("order"));
+  m.def("flat_layout", &sym::flat::layout, py::arg("tensor"), py::arg("above"), py::arg("below"));
   m.def("flat_norm", &sym::flat::norm);
   m.def("flat_inner", &sym::flat::inner);
   m.def("flat_flatten", &sym::flat::flatten);
+  m.def("flat_contract", &sym::flat::contract, py::arg("left"), py::arg("right"),
+        py::arg("left_legs"), py::arg("right_legs"));
+  m.def("flat_einsum", &sym::flat::einsum, py::arg("spec"), py::arg("operands"));
   m.def("flat_conj", &sym::flat::conj);
   m.def("flat_scale", [](const sym::flat::Tensor &tensor, const std::complex<double> scale)
   { return tensor * scale; });

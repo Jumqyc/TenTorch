@@ -1,5 +1,5 @@
-// The per-leg engine: allocation of the blocks a tensor holds, the permutation of the legs, the
-// conjugate and the scalar products, and the bridge from the tree basis used by the comparison.
+// The per-leg engine: allocation of the blocks a tensor holds, the permutation and the reading of
+// the legs, the conjugate and the scalar products, and the bridge from the tree basis.
 #include "flatengine.h"
 
 #include <algorithm>
@@ -30,6 +30,7 @@ namespace sym::flat
     // Every assignment of a block to every leg that closes to the total charge.
     void enumerate(const Group &cat,
                    const std::vector<Leg> &legs,
+                   const std::vector<bool> &above,
                    const Sector &qtotal,
                    size_t leg,
                    std::vector<int64_t> &key,
@@ -43,25 +44,29 @@ namespace sym::flat
       }
       for (int64_t block = 0; block < legs.at(leg).nblocks(); ++block)
       {
+        const Sector &sector = legs.at(leg).sector(block);
+        const Sector contribution = above.at(leg) ? sector : cat.dual(sector);
         const Sector before = total;
-        total = combine(cat, total, legs.at(leg).sector(block));
+        total = combine(cat, total, contribution);
         key.push_back(block);
-        enumerate(cat, legs, qtotal, leg + 1, key, total, keys);
+        enumerate(cat, legs, above, qtotal, leg + 1, key, total, keys);
         key.pop_back();
         total = before;
       }
     }
 
-    Tensor allocate(const std::shared_ptr<const Group> &cat, std::vector<Leg> legs, const Sector &qtotal)
+    Tensor allocate(const std::shared_ptr<const Group> &cat, std::vector<Leg> legs,
+                    std::vector<bool> above, const Sector &qtotal)
     {
       Tensor tensor;
       tensor.cat = cat;
       tensor.legs = std::move(legs);
+      tensor.above = std::move(above);
       tensor.qtotal = qtotal;
       std::vector<int64_t> key;
       Sector total = cat->trivial();
       std::vector<std::vector<int64_t>> keys;
-      enumerate(*cat, tensor.legs, qtotal, 0, key, total, keys);
+      enumerate(*cat, tensor.legs, tensor.above, qtotal, 0, key, total, keys);
       for (const std::vector<int64_t> &one : keys)
       {
         std::vector<int64_t> shape;
@@ -86,19 +91,27 @@ namespace sym::flat
     return out;
   }
 
-  Tensor random(const std::shared_ptr<const Group> &cat,
-                std::vector<Leg> legs,
-                const Sector &qtotal,
-                const int64_t seed)
+  Sector Tensor::contribution(const int64_t leg, const Sector &sector) const
+  {
+    return above.at(static_cast<size_t>(leg)) ? sector : cat->dual(sector);
+  }
+
+  Tensor empty(const std::shared_ptr<const Group> &cat, std::vector<Leg> legs,
+               std::vector<bool> above, const Sector &qtotal)
+  {
+    return allocate(cat, std::move(legs), std::move(above), qtotal);
+  }
+
+  Tensor random(const std::shared_ptr<const Group> &cat, std::vector<Leg> legs,
+                std::vector<bool> above, const Sector &qtotal, const int64_t seed)
   {
     at::manual_seed(static_cast<uint64_t>(seed));
-    Tensor tensor = allocate(cat, std::move(legs), qtotal);
+    Tensor tensor = allocate(cat, std::move(legs), std::move(above), qtotal);
     for (auto &[key, block] : tensor.blocks)
     {
       const at::Tensor real = at::rand(block.sizes(), at::TensorOptions().dtype(at::kDouble));
       const at::Tensor imag = at::rand(block.sizes(), at::TensorOptions().dtype(at::kDouble));
-      block = real.to(at::kComplexDouble) +
-              imag.to(at::kComplexDouble) * c10::complex<double>(0.0, 1.0);
+      block = real.to(at::kComplexDouble) + imag.to(at::kComplexDouble) * c10::complex<double>(0.0, 1.0);
     }
     return tensor;
   }
@@ -118,13 +131,65 @@ namespace sym::flat
     }
     Tensor out = tensor;
     out.legs.clear();
-    for (const int64_t leg : order) out.legs.push_back(tensor.legs.at(static_cast<size_t>(leg)));
+    out.above.clear();
+    for (const int64_t leg : order)
+    {
+      out.legs.push_back(tensor.legs.at(static_cast<size_t>(leg)));
+      out.above.push_back(tensor.above.at(static_cast<size_t>(leg)));
+    }
     out.blocks.clear();
     for (const auto &[key, block] : tensor.blocks)
     {
       std::vector<int64_t> moved;
       for (const int64_t leg : order) moved.push_back(key.at(static_cast<size_t>(leg)));
       out.blocks.emplace(moved, block.permute(order));
+    }
+    return out;
+  }
+
+  Tensor layout(const Tensor &tensor, const std::vector<int64_t> &above,
+                const std::vector<int64_t> &below)
+  {
+    const int64_t total = tensor.nlegs();
+    std::vector<bool> named(static_cast<size_t>(total), false);
+    for (const std::vector<int64_t> *side : {&above, &below})
+      for (const int64_t leg : *side)
+      {
+        if (leg < 0 || leg >= total) throw std::invalid_argument("the layout names a leg that does not exist");
+        if (named.at(static_cast<size_t>(leg))) throw std::invalid_argument("the layout names a leg twice");
+        named.at(static_cast<size_t>(leg)) = true;
+      }
+    if (static_cast<int64_t>(above.size() + below.size()) != total)
+      throw std::invalid_argument("the layout leaves a leg out");
+    std::vector<int64_t> order = above;
+    order.insert(order.end(), below.begin(), below.end());
+    std::vector<Leg> legs;
+    std::vector<bool> sides;
+    for (size_t position = 0; position < order.size(); ++position)
+    {
+      const int64_t leg = order.at(position);
+      const bool was_above = tensor.above.at(static_cast<size_t>(leg));
+      const bool is_above = position < above.size();
+      const Leg &old = tensor.legs.at(static_cast<size_t>(leg));
+      legs.push_back(was_above == is_above ? old : old.conj());
+      sides.push_back(is_above);
+    }
+    Tensor out = empty(tensor.cat, std::move(legs), std::move(sides), tensor.qtotal);
+    for (const auto &[key, block] : tensor.blocks)
+    {
+      const std::vector<Sector> sectors = tensor.sectors_of(key);
+      std::vector<int64_t> moved;
+      for (size_t position = 0; position < order.size(); ++position)
+      {
+        const int64_t leg = order.at(position);
+        const bool was_above = tensor.above.at(static_cast<size_t>(leg));
+        const bool is_above = position < above.size();
+        const Sector &sector = sectors.at(static_cast<size_t>(leg));
+        moved.push_back(out.block_of_leg(static_cast<int64_t>(position),
+                                         was_above == is_above ? sector : tensor.cat->dual(sector)));
+      }
+      at::Tensor &target = out.blocks.at(moved);
+      target.add_(block.permute(order));
     }
     return out;
   }
@@ -150,20 +215,10 @@ namespace sym::flat
 
   Tensor conj(const Tensor &tensor)
   {
-    // Every leg meets its dual, the charge turns over and the entries conjugate; the axes keep their
-    // order, because a leg of the per-leg form already carries the space it indexes.
-    Tensor out;
-    out.cat = tensor.cat;
+    Tensor out = tensor;
     out.qtotal = tensor.cat->dual(tensor.qtotal);
-    for (const Leg &leg : tensor.legs) out.legs.push_back(leg.conj());
-    for (const auto &[key, block] : tensor.blocks)
-    {
-      std::vector<int64_t> moved;
-      const std::vector<Sector> sectors = tensor.sectors_of(key);
-      for (size_t at = 0; at < sectors.size(); ++at)
-        moved.push_back(block_of(out.legs.at(at), tensor.cat->dual(sectors.at(at))));
-      out.blocks.emplace(moved, block.conj());
-    }
+    for (size_t at = 0; at < out.above.size(); ++at) out.above.at(at) = !out.above.at(at);
+    for (auto &[key, block] : out.blocks) block = block.conj();
     return out;
   }
 
@@ -177,7 +232,8 @@ namespace sym::flat
   Tensor operator*(const Tensor &tensor, const std::complex<double> scale)
   {
     Tensor out = tensor;
-    for (auto &[key, block] : out.blocks) block = block * c10::complex<double>(scale.real(), scale.imag());
+    for (auto &[key, block] : out.blocks)
+      block = block * c10::complex<double>(scale.real(), scale.imag());
     return out;
   }
 
@@ -187,7 +243,7 @@ namespace sym::flat
     void require_same_space(const Tensor &left, const Tensor &right, const char *what)
     {
       if (!same_group(*left.cat, *right.cat) || left.legs.size() != right.legs.size() ||
-          !(left.qtotal == right.qtotal))
+          !(left.qtotal == right.qtotal) || left.above != right.above)
         throw std::invalid_argument(std::string("a ") + what +
                                     " needs both tensors with the same legs and the same charge");
       for (size_t at = 0; at < left.legs.size(); ++at)
@@ -228,13 +284,15 @@ namespace sym::flat
   namespace
   {
 
-    // The per-leg form of a tree-basis tensor: a codomain leg keeps its space, a domain leg meets
-    // its dual, and the data of a tree are the rows-and-columns slice the tree spans.
+    // The per-leg form of a tree-basis tensor: a codomain leg stays above, a domain leg stays below,
+    // and the data of a tree under a slice of the block are unchanged.
     Tensor from_tree(const sym::Tensor &tensor)
     {
+      std::vector<bool> above(tensor.codomain().size(), true);
+      above.resize(tensor.codomain().size() + tensor.domain().size(), false);
       std::vector<Leg> legs = tensor.codomain();
-      for (const Leg &leg : tensor.domain()) legs.push_back(leg.conj());
-      Tensor out = allocate(tensor.cat(), std::move(legs), tensor.qtotal());
+      for (const Leg &leg : tensor.domain()) legs.push_back(leg);
+      Tensor out = allocate(tensor.cat(), std::move(legs), std::move(above), tensor.qtotal());
       const Group &cat = *tensor.cat();
       for (const BlockKey &key : tensor.keys())
       {
@@ -260,8 +318,8 @@ namespace sym::flat
             std::vector<int64_t> shape = row_shape;
             for (size_t at = 0; at < tensor.domain().size(); ++at)
             {
-              const Leg &one = out.legs.at(tensor.codomain().size() + at);
-              const int64_t block_at = block_of(one, cat.dual(column_tree.sectors.at(at)));
+              const Leg &one = tensor.domain().at(at);
+              const int64_t block_at = block_of(one, column_tree.sectors.at(at));
               flat_key.push_back(block_at);
               shape.push_back(one.multiplicity(block_at));
             }
