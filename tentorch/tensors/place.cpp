@@ -238,6 +238,26 @@ namespace sym
     {
       std::vector<int64_t> wanted = above;
       wanted.insert(wanted.end(), below.rbegin(), below.rend());
+      // A reading whose boundary runs over the legs in the order the tensor already carries them is
+      // reached by folding alone: a fold moves the cut past one leg, so no tree is re-expressed and
+      // the chain has one step per leg that changes side rather than one per leg plus a sort.
+      const int64_t height = static_cast<int64_t>(tensor.codomain().size());
+      const int64_t depth = static_cast<int64_t>(tensor.domain().size());
+      const int64_t total = height + depth;
+      std::vector<int64_t> boundary(static_cast<size_t>(total));
+      for (int64_t at = 0; at < height; ++at) boundary.at(static_cast<size_t>(at)) = at;
+      for (int64_t at = 0; at < depth; ++at)
+        boundary.at(static_cast<size_t>(height + at)) = total - 1 - at;
+      if (wanted == boundary)
+      {
+        Chain chain(tensor.codomain(), tensor.domain());
+        const int64_t target = static_cast<int64_t>(above.size());
+        if (target > height)
+          for (int64_t at = 0; at < target - height; ++at) chain.fold(false);
+        else
+          for (int64_t at = 0; at < height - target; ++at) chain.fold(true);
+        return carried(tensor, chain.steps);
+      }
       Chain chain(tensor.codomain(), tensor.domain());
       for (int64_t at = 0; at < static_cast<int64_t>(tensor.domain().size()); ++at) chain.fold(false);
       chain.sort(wanted);

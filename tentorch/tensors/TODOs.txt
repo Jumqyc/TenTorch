@@ -63,6 +63,13 @@ Known problems, each with the evidence that found it.
    pass are the target, not the coefficients: a fold-only route for readings that are a rotation of
    the current boundary removes most bends and exchanges of a sweep, and laying the fixed operands
    of a window out once removes the repeated applies.
+   A first step of that plan is in: a reading whose boundary is the boundary the tensor already
+   carries is reached by bends alone, one per leg that changes side, without the fold-all, the sort
+   and the fold-back.  Checked against the general route on u1/su2/su3 tensors of four and five legs
+   for every split, exact to 1e-12.  It is a small win: 3.27 to 3.19 s at L=32/bond 64 and 0.41 s
+   unchanged at L=16/bond 32, because a sweep's layouts are 51% already in place, 9% fold-only and
+   41% general.  The general route is the remaining target; the next lever is the readings the
+   contraction asks of the operands it leaves fixed across the Krylov iterations.
 
 5. The theory notes still describe the fusion-category picture.
    `doc/tensor.tex` develops $F$, $R$, the pentagon, the Fibonacci category and the anyon chain.
